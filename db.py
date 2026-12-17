@@ -1,5 +1,8 @@
 """SQLite database helpers for Project ECHO."""
 
+import hashlib
+import hmac
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,7 +21,8 @@ CREATE TABLE IF NOT EXISTS candidates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     skills TEXT,
-    goals TEXT
+    goals TEXT,
+    pin TEXT
 );
 
 CREATE TABLE IF NOT EXISTS documents (
@@ -69,6 +73,12 @@ def get_connection() -> sqlite3.Connection:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.executescript(_CREATE_TABLES_SQL)
+        candidate_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(candidates)")
+        }
+        if "pin" not in candidate_columns:
+            connection.execute("ALTER TABLE candidates ADD COLUMN pin TEXT")
         document_columns = {
             row["name"]
             for row in connection.execute("PRAGMA table_info(documents)")
@@ -105,14 +115,104 @@ def _managed_connection() -> Generator[sqlite3.Connection, None, None]:
         connection.close()
 
 
-def add_candidate(name: str, skills: str = "", goals: str = "") -> int:
-    """Insert a candidate and return the new candidate ID."""
+def _hash_pin(pin: str) -> str:
+    """Return a salted PBKDF2 hash for a candidate's four-digit PIN."""
+    if len(pin) != 4 or not pin.isascii() or not pin.isdigit():
+        raise ValueError("PIN must contain exactly four digits.")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, 200_000)
+    return f"pbkdf2_sha256${salt.hex()}${digest.hex()}"
+
+
+def _pin_matches(pin: str, stored_hash: str | None) -> bool:
+    """Check a PIN against its stored salted hash."""
+    if stored_hash is None:
+        return False
+    try:
+        algorithm, salt_hex, digest_hex = stored_hash.split("$", 2)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        salt = bytes.fromhex(salt_hex)
+        expected_digest = bytes.fromhex(digest_hex)
+    except ValueError:
+        return False
+    actual_digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        pin.encode("utf-8"),
+        salt,
+        200_000,
+    )
+    return hmac.compare_digest(actual_digest, expected_digest)
+
+
+def add_candidate(
+    name: str,
+    skills: str = "",
+    goals: str = "",
+    pin: str | None = None,
+) -> int:
+    """Insert a candidate and return the new candidate ID.
+
+    The optional PIN keeps existing callers compatible. New registrations
+    should provide a four-digit PIN; it is stored as a salted hash.
+    """
+    pin_hash = _hash_pin(pin) if pin is not None else None
     with _managed_connection() as connection:
         cursor = connection.execute(
-            "INSERT INTO candidates (name, skills, goals) VALUES (?, ?, ?)",
-            (name, skills, goals),
+            """
+            INSERT INTO candidates (name, skills, goals, pin)
+            VALUES (?, ?, ?, ?)
+            """,
+            (name, skills, goals, pin_hash),
         )
         return cursor.lastrowid
+
+
+def verify_candidate_pin(candidate_id: int, pin: str) -> bool:
+    """Verify a profile PIN without exposing its stored hash."""
+    with _managed_connection() as connection:
+        row = connection.execute(
+            "SELECT pin FROM candidates WHERE id = ?",
+            (candidate_id,),
+        ).fetchone()
+        return row is not None and _pin_matches(pin, row["pin"])
+
+
+def update_candidate(
+    cid: int,
+    name: str,
+    skills: str,
+    goals: str,
+) -> bool:
+    """Update profile details and report whether a candidate was changed."""
+    with _managed_connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE candidates
+            SET name = ?, skills = ?, goals = ?
+            WHERE id = ?
+            """,
+            (name, skills, goals, cid),
+        )
+        return cursor.rowcount > 0
+
+
+def delete_candidate(cid: int) -> bool:
+    """Delete a candidate and all dependent records in a safe order."""
+    with _managed_connection() as connection:
+        candidate = connection.execute(
+            "SELECT id FROM candidates WHERE id = ?",
+            (cid,),
+        ).fetchone()
+        if candidate is None:
+            return False
+
+        connection.execute("DELETE FROM chunks WHERE candidate_id = ?", (cid,))
+        connection.execute("DELETE FROM documents WHERE candidate_id = ?", (cid,))
+        connection.execute("DELETE FROM chats WHERE candidate_id = ?", (cid,))
+        connection.execute("DELETE FROM evaluations WHERE candidate_id = ?", (cid,))
+        connection.execute("DELETE FROM candidates WHERE id = ?", (cid,))
+        return True
 
 
 def get_candidate(candidate_id: int) -> dict | None:

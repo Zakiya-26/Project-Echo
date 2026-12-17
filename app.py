@@ -702,6 +702,12 @@ def show_registration_page(candidates: list[dict]) -> None:
                 placeholder="e.g. Python, SQL, machine learning",
                 help="Enter skills separated by commas or on separate lines.",
             )
+        pin = st.text_input(
+            "Set 4-digit PIN (to edit later)",
+            type="password",
+            max_chars=4,
+            key="candidate_pin",
+        )
         goals = st.text_area(
             "Career goals *",
             placeholder="e.g. Build reliable AI products",
@@ -718,6 +724,7 @@ def show_registration_page(candidates: list[dict]) -> None:
     name = name.strip()
     skills = skills.strip()
     goals = goals.strip()
+    pin = pin.strip()
     missing_fields = []
     if not name:
         missing_fields.append("candidate name")
@@ -725,13 +732,15 @@ def show_registration_page(candidates: list[dict]) -> None:
         missing_fields.append("technical skills")
     if not goals:
         missing_fields.append("career goals")
+    if len(pin) != 4 or not pin.isascii() or not pin.isdigit():
+        missing_fields.append("a 4-digit PIN")
 
     if missing_fields:
         st.error("Please enter: " + ", ".join(missing_fields) + ".")
         return
 
     try:
-        candidate_id = db.add_candidate(name, skills, goals)
+        candidate_id = db.add_candidate(name, skills, goals, pin=pin)
     except db.DatabaseError as error:
         st.error(f"Could not register the candidate: {error}")
         return
@@ -789,11 +798,166 @@ def show_candidate_directory(candidates: list[dict]) -> None:
     st.write(selected_candidate["goals"] or "No career goals provided.")
 
 
-def show_document_upload_page(candidates: list[dict]) -> None:
-    """Upload documents for a selected candidate and list their saved files."""
+def show_my_profile_page() -> None:
+    """Allow a candidate to edit or delete a profile after PIN verification."""
     show_page_heading(
-        "Document library",
-        "Upload and process candidate documents to make them searchable in chat and reports.",
+        "My Profile",
+        "Unlock your profile with your candidate ID and private PIN.",
+        "CANDIDATE SELF-SERVICE",
+    )
+    st.info("Only the candidate with the matching ID and PIN can make changes.")
+
+    if notice := st.session_state.pop("my_profile_notice", None):
+        st.success(notice)
+
+    wrong_credentials = False
+    with st.form("unlock_my_profile_form"):
+        candidate_id = st.number_input(
+            "Candidate ID",
+            min_value=1,
+            step=1,
+            value=1,
+            key="my_profile_candidate_id",
+        )
+        pin = st.text_input(
+            "4-digit PIN",
+            type="password",
+            max_chars=4,
+            key="my_profile_pin",
+        )
+        unlock_submitted = st.form_submit_button(
+            "Unlock My Profile",
+            type="primary",
+            width="stretch",
+        )
+
+    if unlock_submitted:
+        try:
+            is_valid_pin = db.verify_candidate_pin(int(candidate_id), pin)
+        except db.DatabaseError:
+            st.error("Could not verify the profile. Please try again.")
+            return
+
+        if is_valid_pin:
+            st.session_state["unlocked_profile_candidate_id"] = int(candidate_id)
+        else:
+            st.session_state.pop("unlocked_profile_candidate_id", None)
+            wrong_credentials = True
+
+    if wrong_credentials:
+        st.error("Wrong ID or PIN. You cannot edit others' details.")
+        return
+
+    unlocked_candidate_id = st.session_state.get(
+        "unlocked_profile_candidate_id"
+    )
+    if unlocked_candidate_id is None:
+        return
+
+    try:
+        candidate = db.get_candidate(unlocked_candidate_id)
+    except db.DatabaseError:
+        st.error("Could not load this profile. Please try again.")
+        return
+    if candidate is None:
+        st.session_state.pop("unlocked_profile_candidate_id", None)
+        st.info("This candidate profile is no longer available.")
+        return
+
+    st.success(f"Profile unlocked for candidate ID {unlocked_candidate_id}.")
+    st.subheader("Update your details")
+    with st.form(f"my_profile_update_form_{unlocked_candidate_id}"):
+        name = st.text_input(
+            "Candidate name *",
+            value=candidate["name"] or "",
+            key=f"my_profile_name_{unlocked_candidate_id}",
+        )
+        skills = st.text_area(
+            "Technical skills *",
+            value=candidate["skills"] or "",
+            key=f"my_profile_skills_{unlocked_candidate_id}",
+        )
+        goals = st.text_area(
+            "Career goals *",
+            value=candidate["goals"] or "",
+            key=f"my_profile_goals_{unlocked_candidate_id}",
+        )
+        update_submitted = st.form_submit_button(
+            "Update My Details",
+            type="primary",
+            width="stretch",
+        )
+
+    if update_submitted:
+        name = name.strip()
+        skills = skills.strip()
+        goals = goals.strip()
+        missing_fields = [
+            label
+            for label, value in (
+                ("candidate name", name),
+                ("technical skills", skills),
+                ("career goals", goals),
+            )
+            if not value
+        ]
+        if missing_fields:
+            st.error("Please enter: " + ", ".join(missing_fields) + ".")
+        else:
+            try:
+                updated = db.update_candidate(
+                    unlocked_candidate_id,
+                    name,
+                    skills,
+                    goals,
+                )
+            except db.DatabaseError:
+                st.error("Could not update your details. Please try again.")
+            else:
+                if updated:
+                    st.session_state["my_profile_notice"] = (
+                        "Your details were updated successfully."
+                    )
+                    st.rerun()
+                else:
+                    st.error("This candidate profile is no longer available.")
+
+    st.divider()
+    st.warning(
+        "Deleting your profile also removes its documents, chat history, "
+        "and evaluation reports from the database."
+    )
+    if st.button(
+        "Delete My Profile",
+        key=f"delete_my_profile_{unlocked_candidate_id}",
+        width="stretch",
+    ):
+        try:
+            deleted = db.delete_candidate(unlocked_candidate_id)
+        except db.DatabaseError:
+            st.error("Could not delete your profile. Please try again.")
+            return
+        if deleted:
+            st.session_state.pop("unlocked_profile_candidate_id", None)
+            st.session_state["my_profile_notice"] = (
+                "Your profile was deleted successfully."
+            )
+            st.rerun()
+        st.error("This candidate profile is no longer available.")
+
+
+def show_document_upload_page(
+    candidates: list[dict],
+    own_candidate_id: int | None = None,
+) -> None:
+    """Upload documents for a selected or PIN-verified candidate."""
+    show_page_heading(
+        "My document upload" if own_candidate_id is not None else "Document library",
+        (
+            "Upload documents to your own candidate profile."
+            if own_candidate_id is not None
+            else "Upload and process candidate documents to make them searchable in chat and reports."
+        ),
         "DOCUMENTS  /  LIBRARY",
     )
     st.caption("Supported formats: PDF and TXT. Maximum size: 5 MiB per file.")
@@ -803,14 +967,24 @@ def show_document_upload_page(candidates: list[dict]) -> None:
         return
 
     candidates_by_id = {candidate["id"]: candidate for candidate in candidates}
-    candidate_id = st.selectbox(
-        "Select candidate",
-        options=list(candidates_by_id),
-        format_func=lambda selected_id: (
-            f"{candidates_by_id[selected_id]['name']} (ID: {selected_id})"
-        ),
-        key="upload_candidate",
-    )
+    if own_candidate_id is not None:
+        if own_candidate_id not in candidates_by_id:
+            st.error("Your candidate profile is no longer available.")
+            return
+        candidate_id = own_candidate_id
+        st.caption(
+            f"Uploading for {candidates_by_id[candidate_id]['name']} "
+            f"(Candidate ID: {candidate_id})"
+        )
+    else:
+        candidate_id = st.selectbox(
+            "Select candidate",
+            options=list(candidates_by_id),
+            format_func=lambda selected_id: (
+                f"{candidates_by_id[selected_id]['name']} (ID: {selected_id})"
+            ),
+            key="upload_candidate",
+        )
     category = st.selectbox(
         "Document category",
         options=DOCUMENT_CATEGORIES,
@@ -946,6 +1120,78 @@ def show_document_upload_page(candidates: list[dict]) -> None:
                     st.success(f"Processed · {document['chunk_count']} chunks")
                 else:
                     st.warning("Awaiting processing")
+
+
+def show_my_document_upload_page(candidates: list[dict]) -> None:
+    """Unlock and upload documents for one candidate's own profile."""
+    show_page_heading(
+        "My document upload",
+        "Verify your candidate ID and PIN before adding documents to your profile.",
+        "CANDIDATE WORKSPACE  /  DOCUMENTS",
+    )
+    with st.form("unlock_my_documents_form"):
+        candidate_id = st.number_input(
+                "Candidate ID",
+                min_value=1,
+                step=1,
+                value=1,
+                key="my_documents_candidate_id",
+        )
+        pin = st.text_input(
+                "4-digit PIN",
+                type="password",
+                max_chars=4,
+                key="my_documents_pin",
+        )
+        unlock_submitted = st.form_submit_button(
+                "Unlock My Documents",
+                type="primary",
+                width="stretch",
+        )
+
+    wrong_credentials = False
+    if unlock_submitted:
+        try:
+                is_valid_pin = db.verify_candidate_pin(int(candidate_id), pin)
+        except db.DatabaseError:
+                st.error("Could not verify your profile. Please try again.")
+                return
+        if is_valid_pin:
+                st.session_state["my_documents_candidate_id_unlocked"] = int(
+                    candidate_id
+                )
+        else:
+                st.session_state.pop("my_documents_candidate_id_unlocked", None)
+                wrong_credentials = True
+
+    if wrong_credentials:
+        st.error("Wrong ID or PIN. You cannot upload to others' profiles.")
+        return
+
+    unlocked_candidate_id = st.session_state.get(
+        "my_documents_candidate_id_unlocked"
+    )
+    if unlocked_candidate_id is None:
+        return
+
+    own_candidate = next(
+        (
+                candidate
+                for candidate in candidates
+                if candidate["id"] == unlocked_candidate_id
+        ),
+        None,
+    )
+    if own_candidate is None:
+        st.session_state.pop("my_documents_candidate_id_unlocked", None)
+        st.info("This candidate profile is no longer available.")
+        return
+
+    st.success(f"Profile unlocked for {own_candidate['name']}.")
+    show_document_upload_page(
+        [own_candidate],
+        own_candidate_id=unlocked_candidate_id,
+    )
 
 
 def show_processing_result(result: ProcessingResult) -> None:
@@ -1372,14 +1618,208 @@ def show_evaluation_report_page(candidates: list[dict]) -> None:
     )
 
 
+def show_home_page() -> None:
+    """Let the visitor choose a candidate, recruiter, or admin workspace."""
+    show_page_heading(
+        "Project ECHO - AI-Powered Candidate Digital Twin",
+        "Choose a workspace to continue.",
+        "WELCOME",
+    )
+    role_cards = st.columns(3)
+    role_options = (
+        (
+            "candidate",
+            "I am Candidate",
+            "Manage your profile and upload your own documents.",
+        ),
+        (
+            "recruiter",
+            "I am Recruiter",
+            "Review candidate profiles, ask questions, and create reports.",
+        ),
+        (
+            "admin",
+            "I am Admin",
+            "View workspace totals, candidates, and document records.",
+        ),
+    )
+    for column, (role, label, description) in zip(role_cards, role_options):
+        with column:
+            with st.container(border=True):
+                st.markdown(f"### {label}")
+                st.write(description)
+                if st.button(
+                    label,
+                    key=f"select_role_{role}",
+                    type="primary",
+                    width="stretch",
+                ):
+                    st.session_state.pop("navigation", None)
+                    st.session_state["role"] = role
+                    st.rerun()
+
+
+def _show_role_switch_button() -> None:
+    """Return to the role selection page and clear candidate unlock state."""
+    if st.button("Switch Role / Back to Home", key="switch_role_home"):
+        st.session_state.pop("role", None)
+        st.session_state.pop("navigation", None)
+        st.session_state.pop("unlocked_profile_candidate_id", None)
+        st.session_state.pop("my_documents_candidate_id_unlocked", None)
+        st.rerun()
+
+
+def show_admin_overview(candidates: list[dict]) -> None:
+    """Show read-only totals for candidates, documents, and chats."""
+    show_page_heading(
+        "Overview Dashboard",
+        "Read-only summary of candidate records, documents, and recruiter chats.",
+        "ADMIN WORKSPACE  /  OVERVIEW",
+    )
+    total_documents = 0
+    try:
+        for candidate in candidates:
+            total_documents += len(db.get_documents(candidate["id"]))
+        connection = db.get_connection()
+        try:
+            total_chats = connection.execute(
+                "SELECT COUNT(*) FROM chats"
+            ).fetchone()[0]
+        finally:
+            connection.close()
+    except (db.DatabaseError, sqlite3.Error):
+        st.error("Workspace totals are temporarily unavailable.")
+        return
+
+    metrics = st.columns(3)
+    _render_kpi_card(
+        metrics[0],
+        "Total Candidates",
+        len(candidates),
+        "👥",
+        "#087f8c",
+        "#e6f5f4",
+        "Registered profiles",
+    )
+    _render_kpi_card(
+        metrics[1],
+        "Total Documents",
+        total_documents,
+        "📁",
+        "#4169a1",
+        "#edf2fb",
+        "Uploaded files",
+    )
+    _render_kpi_card(
+        metrics[2],
+        "Total Chats",
+        total_chats,
+        "💬",
+        "#7653a6",
+        "#f3eef9",
+        "Saved chat exchanges",
+    )
+
+
+def show_admin_candidates(candidates: list[dict]) -> None:
+    """Show candidate records to admins without edit or delete controls."""
+    show_page_heading(
+        "All Candidates",
+        "Read-only list of candidate profiles.",
+        "ADMIN WORKSPACE  /  CANDIDATES",
+    )
+    if not candidates:
+        st.info("No candidate profiles are registered yet.")
+        return
+    st.dataframe(
+        [
+            {
+                "Candidate ID": candidate["id"],
+                "Name": candidate["name"],
+                "Technical skills": candidate["skills"] or "",
+                "Career goals": candidate["goals"] or "",
+            }
+            for candidate in candidates
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+
+
+def show_admin_documents(candidates: list[dict]) -> None:
+    """Show uploaded document records to admins without management actions."""
+    show_page_heading(
+        "Document Management",
+        "Read-only view of uploaded files and processing status.",
+        "ADMIN WORKSPACE  /  DOCUMENTS",
+    )
+    candidate_names = {
+        candidate["id"]: candidate["name"]
+        for candidate in candidates
+    }
+    documents = []
+    try:
+        for candidate in candidates:
+            for document in db.get_documents(candidate["id"]):
+                documents.append(
+                    {
+                        "Candidate": candidate_names.get(
+                            document["candidate_id"],
+                            "Unknown candidate",
+                        ),
+                        "Candidate ID": document["candidate_id"],
+                        "Filename": document["filename"],
+                        "Category": document["category"] or "Not categorized",
+                        "Processing status": (
+                            f"Processed ({document['chunk_count']} chunks)"
+                            if document["chunk_count"]
+                            else "Not processed"
+                        ),
+                    }
+                )
+    except db.DatabaseError:
+        st.error("Uploaded documents are temporarily unavailable.")
+        return
+
+    if not documents:
+        st.info("No documents have been uploaded yet.")
+        return
+    st.dataframe(
+        documents,
+        hide_index=True,
+        width="stretch",
+    )
+
+
 def main() -> None:
-    """Render the Project ECHO recruitment workspace."""
+    """Render the role selection screen and role-specific dashboards."""
     st.set_page_config(
         page_title="Project ECHO | Recruitment Workspace",
         page_icon="E",
         layout="wide",
     )
     apply_dashboard_theme()
+    role = st.session_state.get("role")
+    if role not in {"candidate", "recruiter", "admin"}:
+        st.sidebar.markdown(
+            """
+            <div class="echo-brand">
+                <span class="echo-brand-mark">E</span>
+                <span class="echo-brand-name">Project ECHO</span>
+                <p class="echo-brand-caption">AI-powered candidate digital twin</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        show_home_page()
+        return
+
+    role_labels = {
+        "candidate": "Candidate Workspace",
+        "recruiter": "Recruiter Workspace",
+        "admin": "Admin Workspace",
+    }
+    _show_role_switch_button()
     st.sidebar.markdown(
         """
         <div class="echo-brand">
@@ -1390,37 +1830,56 @@ def main() -> None:
         """,
         unsafe_allow_html=True,
     )
+    st.sidebar.caption(role_labels[role])
     st.sidebar.divider()
-    page = st.sidebar.radio(
-        "WORKSPACE",
-        (
-            "Dashboard / Home",
+    pages_by_role = {
+        "candidate": (
             "Candidate Registration",
+            "My Profile - Edit/Delete",
+            "My Document Upload",
+        ),
+        "recruiter": (
             "Candidate Directory",
-            "Document Upload",
             "Recruiter AI Chat",
             "Candidate Evaluation Report",
         ),
+        "admin": (
+            "Overview Dashboard",
+            "All Candidates List",
+            "Document Management",
+        ),
+    }
+    page = st.sidebar.radio(
+        role_labels[role].upper(),
+        pages_by_role[role],
         key="navigation",
     )
     st.sidebar.divider()
-    st.sidebar.caption("Candidate information stays organized by profile.")
+    st.sidebar.caption("Use Switch Role / Back to Home to change workspaces.")
 
     candidates = load_candidates()
     if candidates is None:
         return
-    if page == "Dashboard / Home":
-        show_dashboard(candidates)
-    elif page == "Candidate Registration":
-        show_registration_page(candidates)
-    elif page == "Candidate Directory":
-        show_candidate_directory(candidates)
-    elif page == "Document Upload":
-        show_document_upload_page(candidates)
-    elif page == "Recruiter AI Chat":
-        show_recruiter_chat(candidates)
+    if role == "candidate":
+        if page == "Candidate Registration":
+            show_registration_page(candidates)
+        elif page == "My Profile - Edit/Delete":
+            show_my_profile_page()
+        else:
+            show_my_document_upload_page(candidates)
+    elif role == "recruiter":
+        if page == "Candidate Directory":
+            show_candidate_directory(candidates)
+        elif page == "Recruiter AI Chat":
+            show_recruiter_chat(candidates)
+        else:
+            show_evaluation_report_page(candidates)
+    elif page == "Overview Dashboard":
+        show_admin_overview(candidates)
+    elif page == "All Candidates List":
+        show_admin_candidates(candidates)
     else:
-        show_evaluation_report_page(candidates)
+        show_admin_documents(candidates)
 
 
 if __name__ == "__main__":

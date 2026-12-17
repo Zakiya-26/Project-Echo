@@ -53,6 +53,75 @@ class DatabaseTests(unittest.TestCase):
             .issubset(table_names)
         )
 
+    def test_candidate_pin_is_hashed_and_can_be_verified(self) -> None:
+        candidate_id = db.add_candidate(
+            "Alex",
+            "Python",
+            "Build tools",
+            pin="4821",
+        )
+
+        connection = db.get_connection()
+        try:
+            row = connection.execute(
+                "SELECT pin FROM candidates WHERE id = ?",
+                (candidate_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+
+        self.assertNotEqual(row["pin"], "4821")
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "4821"))
+        self.assertFalse(db.verify_candidate_pin(candidate_id, "0000"))
+        self.assertFalse(db.verify_candidate_pin(-1, "4821"))
+        self.assertNotIn("pin", db.get_candidate(candidate_id))
+
+        with self.assertRaises(ValueError):
+            db.add_candidate("Invalid", pin="12")
+
+    def test_updates_candidate_and_deletes_all_dependent_records(self) -> None:
+        candidate_id = db.add_candidate("Alex", "Python", "Build tools")
+        other_candidate_id = db.add_candidate("Sam", "Java", "Build services")
+        document_id = db.add_document(
+            candidate_id,
+            "resume.txt",
+            "uploads/resume.txt",
+        )
+        db.add_document_chunks(
+            candidate_id,
+            document_id,
+            "resume.txt",
+            ["Candidate evidence."],
+        )
+        db.save_chat(candidate_id, "Question", "Answer")
+        db.save_evaluation(candidate_id, "Report")
+        other_document_id = db.add_document(
+            other_candidate_id,
+            "sam.txt",
+            "uploads/sam.txt",
+        )
+        db.add_chunk(other_candidate_id, "sam.txt", "Sam's evidence.", other_document_id)
+
+        self.assertTrue(
+            db.update_candidate(
+                candidate_id,
+                "Alex Updated",
+                "Python, SQL",
+                "Build data products",
+            )
+        )
+        self.assertEqual(db.get_candidate(candidate_id)["name"], "Alex Updated")
+        self.assertFalse(db.update_candidate(-1, "Missing", "", ""))
+
+        self.assertTrue(db.delete_candidate(candidate_id))
+        self.assertIsNone(db.get_candidate(candidate_id))
+        self.assertEqual(db.get_documents(candidate_id), [])
+        self.assertEqual(db.get_chunks(candidate_id), [])
+        self.assertEqual(db.get_chat_history(candidate_id), [])
+        self.assertIsNone(db.get_latest_evaluation(candidate_id))
+        self.assertFalse(db.delete_candidate(candidate_id))
+        self.assertEqual(len(db.get_chunks(other_candidate_id)), 1)
+
     def test_stores_document_chunks_chats_and_evaluations(self) -> None:
         candidate_id = db.add_candidate("Alex")
 
@@ -161,6 +230,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertIsNone(documents[0]["category"])
         self.assertEqual(db.get_chunks(1)[0]["chunk_text"], "Previously stored text.")
         self.assertIsNone(db.get_chunks(1)[0]["document_id"])
+        self.assertFalse(db.verify_candidate_pin(1, "1234"))
 
 
 if __name__ == "__main__":

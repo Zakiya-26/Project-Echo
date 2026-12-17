@@ -22,39 +22,73 @@ class StreamlitDashboardTests(unittest.TestCase):
             "Dashboard Test Candidate",
             "Python, SQLite",
             "Build useful software",
+            pin="1234",
         )
 
     def tearDown(self) -> None:
         db.DATABASE_PATH = self.original_database_path
         self.temp_dir.cleanup()
 
+    def choose_role(self, app_test: AppTest, role: str) -> None:
+        """Select a workspace from the application home screen."""
+        app_test.button(key=f"select_role_{role}").click().run(timeout=30)
+
     def test_dashboard_and_workspace_pages_render(self) -> None:
-        pages = (
-            "Dashboard / Home",
+        candidate_pages = (
             "Candidate Registration",
+            "My Profile - Edit/Delete",
+            "My Document Upload",
+        )
+        recruiter_pages = (
             "Candidate Directory",
-            "Document Upload",
             "Recruiter AI Chat",
             "Candidate Evaluation Report",
+        )
+        admin_pages = (
+            "Overview Dashboard",
+            "All Candidates List",
+            "Document Management",
         )
         app_path = Path(__file__).resolve().parents[1] / "app.py"
         app_test = AppTest.from_file(str(app_path)).run(timeout=30)
         self.assertFalse(app_test.exception)
-        self.assertEqual(app_test.sidebar.radio[0].value, pages[0])
+        self.assertFalse(app_test.sidebar.radio)
+        self.assertTrue(
+            any(
+                "Project ECHO - AI-Powered Candidate Digital Twin" in element.value
+                for element in app_test.markdown
+            )
+        )
 
-        for page in pages[1:]:
-            with self.subTest(page=page):
-                app_test.sidebar.radio[0].set_value(page).run(timeout=30)
-                self.assertFalse(app_test.exception)
-                self.assertEqual(app_test.sidebar.radio[0].value, page)
+        self.choose_role(app_test, "candidate")
+        self.assertEqual(app_test.sidebar.radio[0].options, list(candidate_pages))
+        for page in candidate_pages[1:]:
+            app_test.sidebar.radio[0].set_value(page).run(timeout=30)
+            self.assertFalse(app_test.exception)
+            self.assertEqual(app_test.sidebar.radio[0].value, page)
+
+        app_test.button(key="switch_role_home").click().run(timeout=30)
+        self.choose_role(app_test, "recruiter")
+        self.assertEqual(app_test.sidebar.radio[0].options, list(recruiter_pages))
+        for page in recruiter_pages:
+            app_test.sidebar.radio[0].set_value(page).run(timeout=30)
+            self.assertFalse(app_test.exception)
+            self.assertEqual(app_test.sidebar.radio[0].value, page)
+
+        app_test.button(key="switch_role_home").click().run(timeout=30)
+        self.choose_role(app_test, "admin")
+        self.assertEqual(app_test.sidebar.radio[0].options, list(admin_pages))
+        for page in admin_pages:
+            app_test.sidebar.radio[0].set_value(page).run(timeout=30)
+            self.assertFalse(app_test.exception)
+            self.assertEqual(app_test.sidebar.radio[0].value, page)
 
     def test_candidate_registration_form_saves_profile(self) -> None:
         app_path = Path(__file__).resolve().parents[1] / "app.py"
         app_test = AppTest.from_file(str(app_path)).run(timeout=30)
-        app_test.sidebar.radio[0].set_value("Candidate Registration").run(
-            timeout=30
-        )
+        self.choose_role(app_test, "candidate")
         app_test.text_input[0].set_value("Casey Example")
+        app_test.text_input(key="candidate_pin").set_value("4821")
         app_test.text_area[0].set_value("Python, SQL")
         app_test.text_area[1].set_value("Build reliable data products")
         app_test.form_submit_button[0].click().run(timeout=30)
@@ -68,13 +102,142 @@ class StreamlitDashboardTests(unittest.TestCase):
             candidates[0]["goals"],
             "Build reliable data products",
         )
+        self.assertTrue(db.verify_candidate_pin(candidates[0]["id"], "4821"))
+
+    def test_my_profile_wrong_pin_does_not_show_edit_fields(self) -> None:
+        candidate_id = db.add_candidate(
+            "Private Candidate",
+            "Python",
+            "Build tools",
+            pin="4821",
+        )
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+        self.choose_role(app_test, "candidate")
+        app_test.sidebar.radio[0].set_value("My Profile - Edit/Delete").run(
+            timeout=30
+        )
+        app_test.number_input(key="my_profile_candidate_id").set_value(
+            candidate_id
+        )
+        app_test.text_input(key="my_profile_pin").set_value("0000")
+        unlock_button = next(
+            button
+            for button in app_test.form_submit_button
+            if button.label == "Unlock My Profile"
+        )
+        unlock_button.click().run(timeout=30)
+
+        self.assertFalse(app_test.exception)
+        self.assertEqual(
+            app_test.error[0].value,
+            "Wrong ID or PIN. You cannot edit others' details.",
+        )
+        self.assertFalse(
+            any(
+                element.key.startswith("my_profile_name_")
+                for element in app_test.text_input
+            )
+        )
+
+    def test_my_profile_unlock_updates_candidate_details(self) -> None:
+        candidate_id = db.add_candidate(
+            "Private Candidate",
+            "Python",
+            "Build tools",
+            pin="4821",
+        )
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+        self.choose_role(app_test, "candidate")
+        app_test.sidebar.radio[0].set_value("My Profile - Edit/Delete").run(
+            timeout=30
+        )
+        app_test.number_input(key="my_profile_candidate_id").set_value(
+            candidate_id
+        )
+        app_test.text_input(key="my_profile_pin").set_value("4821")
+        next(
+            button
+            for button in app_test.form_submit_button
+            if button.label == "Unlock My Profile"
+        ).click().run(timeout=30)
+
+        app_test.text_input(key=f"my_profile_name_{candidate_id}").set_value(
+            "Updated Candidate"
+        )
+        app_test.text_area(key=f"my_profile_skills_{candidate_id}").set_value(
+            "Python, SQL"
+        )
+        app_test.text_area(key=f"my_profile_goals_{candidate_id}").set_value(
+            "Build reliable products"
+        )
+        next(
+            button
+            for button in app_test.form_submit_button
+            if button.label == "Update My Details"
+        ).click().run(timeout=30)
+
+        self.assertFalse(app_test.exception)
+        self.assertEqual(db.get_candidate(candidate_id)["name"], "Updated Candidate")
+        self.assertEqual(db.get_candidate(candidate_id)["skills"], "Python, SQL")
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "4821"))
+        self.assertTrue(
+            any(
+                "Your details were updated successfully." in element.value
+                for element in app_test.success
+            )
+        )
+
+    def test_my_profile_unlocked_candidate_can_delete_own_profile(self) -> None:
+        candidate_id = db.add_candidate(
+            "Private Candidate",
+            "Python",
+            "Build tools",
+            pin="4821",
+        )
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+        self.choose_role(app_test, "candidate")
+        app_test.sidebar.radio[0].set_value("My Profile - Edit/Delete").run(
+            timeout=30
+        )
+        app_test.number_input(key="my_profile_candidate_id").set_value(
+            candidate_id
+        )
+        app_test.text_input(key="my_profile_pin").set_value("4821")
+        next(
+            button
+            for button in app_test.form_submit_button
+            if button.label == "Unlock My Profile"
+        ).click().run(timeout=30)
+        app_test.button(key=f"delete_my_profile_{candidate_id}").click().run(
+            timeout=30
+        )
+
+        self.assertFalse(app_test.exception)
+        self.assertIsNone(db.get_candidate(candidate_id))
+        self.assertTrue(
+            any(
+                "Your profile was deleted successfully." in element.value
+                for element in app_test.success
+            )
+        )
 
     def test_document_upload_page_stores_pdf_and_txt_files(self) -> None:
         source_app = Path(__file__).resolve().parents[1] / "app.py"
         temporary_app = self.root / "app.py"
         shutil.copyfile(source_app, temporary_app)
         app_test = AppTest.from_file(str(temporary_app)).run(timeout=30)
-        app_test.sidebar.radio[0].set_value("Document Upload").run(timeout=30)
+        self.choose_role(app_test, "candidate")
+        app_test.sidebar.radio[0].set_value("My Document Upload").run(timeout=30)
+        app_test.number_input(key="my_documents_candidate_id").set_value(1)
+        app_test.text_input(key="my_documents_pin").set_value("1234")
+        next(
+            button
+            for button in app_test.form_submit_button
+            if button.label == "Unlock My Documents"
+        ).click().run(timeout=30)
         app_test.file_uploader[0].set_value(
             [
                 ("resume.pdf", b"%PDF-1.4 test resume", "application/pdf"),
@@ -100,6 +263,36 @@ class StreamlitDashboardTests(unittest.TestCase):
             self.assertTrue(saved_path.exists())
             self.assertGreater(saved_path.stat().st_size, 0)
 
+    def test_candidate_cannot_unlock_another_profiles_document_upload(self) -> None:
+        other_candidate_id = db.add_candidate(
+            "Another Candidate",
+            "SQL",
+            "Build databases",
+            pin="5678",
+        )
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+        self.choose_role(app_test, "candidate")
+        app_test.sidebar.radio[0].set_value("My Document Upload").run(timeout=30)
+        app_test.number_input(key="my_documents_candidate_id").set_value(
+            other_candidate_id
+        )
+        app_test.text_input(key="my_documents_pin").set_value("1234")
+        next(
+            button
+            for button in app_test.form_submit_button
+            if button.label == "Unlock My Documents"
+        ).click().run(timeout=30)
+
+        self.assertFalse(app_test.exception)
+        self.assertEqual(
+            app_test.error[0].value,
+            "Wrong ID or PIN. You cannot upload to others' profiles.",
+        )
+        self.assertFalse(
+            any(button.label == "Upload documents" for button in app_test.button)
+        )
+
     def test_chat_evidence_is_rendered_as_source_bullets(self) -> None:
         db.save_chat(
             1,
@@ -122,6 +315,7 @@ class StreamlitDashboardTests(unittest.TestCase):
         )
         app_path = Path(__file__).resolve().parents[1] / "app.py"
         app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+        self.choose_role(app_test, "recruiter")
         app_test.sidebar.radio[0].set_value("Recruiter AI Chat").run(timeout=30)
 
         self.assertFalse(app_test.exception)
@@ -147,6 +341,7 @@ class StreamlitDashboardTests(unittest.TestCase):
         app_path = Path(__file__).resolve().parents[1] / "app.py"
         with patch("backend.submit_chat_question", return_value=answer):
             app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+            self.choose_role(app_test, "recruiter")
             app_test.sidebar.radio[0].set_value("Recruiter AI Chat").run(
                 timeout=30
             )
