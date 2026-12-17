@@ -761,23 +761,28 @@ def show_candidate_directory(candidates: list[dict]) -> None:
         st.info("No candidates have been registered yet.")
         return
 
+    ordered_candidates = sorted(candidates, key=lambda candidate: candidate["id"])
     st.subheader("All registered candidates")
     st.dataframe(
         [
             {
+                "S.No": serial_number,
                 "Candidate ID": candidate["id"],
                 "Name": candidate["name"],
                 "Technical skills": candidate["skills"] or "",
                 "Career goals": candidate["goals"] or "",
             }
-            for candidate in candidates
+            for serial_number, candidate in enumerate(ordered_candidates, start=1)
         ],
         hide_index=True,
         width="stretch",
     )
 
-    candidate_ids = [candidate["id"] for candidate in candidates]
-    candidates_by_id = {candidate["id"]: candidate for candidate in candidates}
+    candidate_ids = [candidate["id"] for candidate in ordered_candidates]
+    candidates_by_id = {
+        candidate["id"]: candidate
+        for candidate in ordered_candidates
+    }
     selected_id = st.selectbox(
         "Select a candidate",
         options=candidate_ids,
@@ -1731,15 +1736,17 @@ def show_admin_candidates(candidates: list[dict]) -> None:
     if not candidates:
         st.info("No candidate profiles are registered yet.")
         return
+    ordered_candidates = sorted(candidates, key=lambda candidate: candidate["id"])
     st.dataframe(
         [
             {
+                "S.No": serial_number,
                 "Candidate ID": candidate["id"],
                 "Name": candidate["name"],
                 "Technical skills": candidate["skills"] or "",
                 "Career goals": candidate["goals"] or "",
             }
-            for candidate in candidates
+            for serial_number, candidate in enumerate(ordered_candidates, start=1)
         ],
         hide_index=True,
         width="stretch",

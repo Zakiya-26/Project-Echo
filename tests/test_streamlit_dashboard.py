@@ -83,6 +83,55 @@ class StreamlitDashboardTests(unittest.TestCase):
             self.assertFalse(app_test.exception)
             self.assertEqual(app_test.sidebar.radio[0].value, page)
 
+    def test_candidate_lists_use_display_serial_without_changing_candidate_ids(
+        self,
+    ) -> None:
+        candidate_ids = [1]
+        for index in range(2, 7):
+            candidate_ids.append(
+                db.add_candidate(f"Candidate {index}", "Python", "Build software")
+            )
+        db.delete_candidate(candidate_ids[3])
+        db.delete_candidate(candidate_ids[4])
+        expected_candidate_ids = [1, 2, 3, 6]
+
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+        self.choose_role(app_test, "recruiter")
+        app_test.sidebar.radio[0].set_value("Candidate Directory").run(timeout=30)
+
+        directory_table = app_test.dataframe[0].value
+        self.assertEqual(
+            list(directory_table.columns[:2]),
+            ["S.No", "Candidate ID"],
+        )
+        self.assertEqual(list(directory_table["S.No"]), [1, 2, 3, 4])
+        self.assertEqual(
+            list(directory_table["Candidate ID"]),
+            expected_candidate_ids,
+        )
+        candidate_selector = app_test.selectbox(key="directory_candidate")
+        self.assertEqual(candidate_selector.value, 1)
+        self.assertEqual(
+            [label.rsplit("ID: ", 1)[1].rstrip(")") for label in candidate_selector.options],
+            ["1", "2", "3", "6"],
+        )
+
+        app_test.button(key="switch_role_home").click().run(timeout=30)
+        self.choose_role(app_test, "admin")
+        app_test.sidebar.radio[0].set_value("All Candidates List").run(timeout=30)
+
+        admin_table = app_test.dataframe[0].value
+        self.assertEqual(
+            list(admin_table.columns[:2]),
+            ["S.No", "Candidate ID"],
+        )
+        self.assertEqual(list(admin_table["S.No"]), [1, 2, 3, 4])
+        self.assertEqual(
+            list(admin_table["Candidate ID"]),
+            expected_candidate_ids,
+        )
+
     def test_candidate_registration_form_saves_profile(self) -> None:
         app_path = Path(__file__).resolve().parents[1] / "app.py"
         app_test = AppTest.from_file(str(app_path)).run(timeout=30)
