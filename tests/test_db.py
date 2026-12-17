@@ -114,6 +114,37 @@ class DatabaseTests(unittest.TestCase):
         self.assertTrue(db.verify_candidate_pin(pinned_candidate_id, "1234"))
         self.assertFalse(db.verify_candidate_pin(pinned_candidate_id, "4821"))
 
+    def test_registered_phone_is_private_and_can_reset_pins(self) -> None:
+        candidate_id = db.add_candidate(
+            "Alex",
+            "Python",
+            "Build tools",
+            pin="1234",
+            phone="+1 555-0100",
+        )
+
+        self.assertEqual(db.get_candidate_phone(candidate_id), "15550100")
+        self.assertNotIn("phone", db.get_candidate(candidate_id))
+        self.assertFalse(
+            db.reset_candidate_pin(candidate_id, "555-0199", "4821")
+        )
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "1234"))
+        self.assertTrue(
+            db.reset_candidate_pin(candidate_id, "1 (555) 0100", "4821")
+        )
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "4821"))
+
+        legacy_candidate_id = db.add_candidate(
+            "Legacy",
+            "Python",
+            "Build tools",
+            phone="5550101",
+        )
+        self.assertTrue(
+            db.reset_candidate_pin(legacy_candidate_id, "555-0101", "9876")
+        )
+        self.assertTrue(db.verify_candidate_pin(legacy_candidate_id, "9876"))
+
     def test_updates_candidate_and_deletes_all_dependent_records(self) -> None:
         candidate_id = db.add_candidate("Alex", "Python", "Build tools")
         other_candidate_id = db.add_candidate("Sam", "Java", "Build services")
@@ -266,6 +297,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(db.get_chunks(1)[0]["chunk_text"], "Previously stored text.")
         self.assertIsNone(db.get_chunks(1)[0]["document_id"])
         self.assertFalse(db.verify_candidate_pin(1, "1234"))
+        self.assertIsNone(db.get_candidate_phone(1))
 
 
 if __name__ == "__main__":

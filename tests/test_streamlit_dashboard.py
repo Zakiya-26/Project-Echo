@@ -137,6 +137,7 @@ class StreamlitDashboardTests(unittest.TestCase):
         app_test = AppTest.from_file(str(app_path)).run(timeout=30)
         self.choose_role(app_test, "candidate")
         app_test.text_input[0].set_value("Casey Example")
+        app_test.text_input(key="candidate_phone").set_value("555-0100")
         app_test.text_input(key="candidate_pin").set_value("4821")
         app_test.text_area[0].set_value("Python, SQL")
         app_test.text_area[1].set_value("Build reliable data products")
@@ -151,6 +152,7 @@ class StreamlitDashboardTests(unittest.TestCase):
             candidates[0]["goals"],
             "Build reliable data products",
         )
+        self.assertEqual(db.get_candidate_phone(candidates[0]["id"]), "5550100")
         self.assertTrue(db.verify_candidate_pin(candidates[0]["id"], "4821"))
 
     def test_my_profile_wrong_pin_does_not_show_edit_fields(self) -> None:
@@ -186,6 +188,88 @@ class StreamlitDashboardTests(unittest.TestCase):
             any(
                 element.key.startswith("my_profile_name_")
                 for element in app_test.text_input
+            )
+        )
+
+    def open_forgot_pin_form(self, candidate_id: int) -> AppTest:
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+        self.choose_role(app_test, "candidate")
+        app_test.sidebar.radio[0].set_value("My Profile - Edit/Delete").run(
+            timeout=30
+        )
+        app_test.number_input(key="my_profile_candidate_id").set_value(
+            candidate_id
+        ).run(timeout=30)
+        app_test.button(key="forgot_pin_button").click().run(timeout=30)
+        return app_test
+
+    def test_forgot_pin_resets_pin_when_registered_phone_matches(self) -> None:
+        candidate_id = db.add_candidate(
+            "Protected Candidate",
+            "Python",
+            "Build tools",
+            pin="1234",
+            phone="555-0100",
+        )
+        app_test = self.open_forgot_pin_form(candidate_id)
+        self.assertEqual(
+            app_test.number_input(key="forgot_pin_candidate_id").value,
+            candidate_id,
+        )
+        app_test.text_input(key="forgot_pin_phone").set_value("(555) 0100")
+        app_test.text_input(key="forgot_pin_new").set_value("4821")
+        app_test.text_input(key="forgot_pin_confirm").set_value("4821")
+        app_test.form_submit_button[0].click().run(timeout=30)
+
+        self.assertFalse(app_test.exception)
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "4821"))
+        self.assertFalse(db.verify_candidate_pin(candidate_id, "1234"))
+        self.assertTrue(
+            any(
+                "PIN reset successful, please login with new PIN" in element.value
+                for element in app_test.success
+            )
+        )
+
+    def test_forgot_pin_rejects_mismatched_registered_phone(self) -> None:
+        candidate_id = db.add_candidate(
+            "Protected Candidate",
+            "Python",
+            "Build tools",
+            pin="1234",
+            phone="555-0100",
+        )
+        app_test = self.open_forgot_pin_form(candidate_id)
+        app_test.text_input(key="forgot_pin_phone").set_value("555-0199")
+        app_test.text_input(key="forgot_pin_new").set_value("4821")
+        app_test.text_input(key="forgot_pin_confirm").set_value("4821")
+        app_test.form_submit_button[0].click().run(timeout=30)
+
+        self.assertFalse(app_test.exception)
+        self.assertEqual(app_test.error[-1].value, "Phone does not match")
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "1234"))
+        self.assertFalse(db.verify_candidate_pin(candidate_id, "4821"))
+
+    def test_forgot_pin_also_works_for_legacy_profile_without_pin(self) -> None:
+        candidate_id = db.add_candidate(
+            "Legacy Candidate",
+            "Python",
+            "Build tools",
+            phone="555-0101",
+        )
+        app_test = self.open_forgot_pin_form(candidate_id)
+        app_test.text_input(key="forgot_pin_phone").set_value("5550101")
+        app_test.text_input(key="forgot_pin_new").set_value("9876")
+        app_test.text_input(key="forgot_pin_confirm").set_value("9876")
+        app_test.form_submit_button[0].click().run(timeout=30)
+
+        self.assertFalse(app_test.exception)
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "9876"))
+        self.assertTrue(
+            any(
+                "PIN reset successful, please login with new PIN" in element.value
+                for element in app_test.success
             )
         )
 

@@ -702,6 +702,11 @@ def show_registration_page(candidates: list[dict]) -> None:
                 placeholder="e.g. Python, SQL, machine learning",
                 help="Enter skills separated by commas or on separate lines.",
             )
+        phone = st.text_input(
+            "Registered phone number *",
+            placeholder="e.g. +1 555 0100",
+            key="candidate_phone",
+        )
         pin = st.text_input(
             "Set 4-digit PIN (to edit later)",
             type="password",
@@ -724,12 +729,15 @@ def show_registration_page(candidates: list[dict]) -> None:
     name = name.strip()
     skills = skills.strip()
     goals = goals.strip()
+    phone = phone.strip()
     pin = pin.strip()
     missing_fields = []
     if not name:
         missing_fields.append("candidate name")
     if not skills:
         missing_fields.append("technical skills")
+    if not phone or not any(character in "0123456789" for character in phone):
+        missing_fields.append("registered phone number")
     if not goals:
         missing_fields.append("career goals")
     if len(pin) != 4 or not pin.isascii() or not pin.isdigit():
@@ -740,7 +748,16 @@ def show_registration_page(candidates: list[dict]) -> None:
         return
 
     try:
-        candidate_id = db.add_candidate(name, skills, goals, pin=pin)
+        candidate_id = db.add_candidate(
+            name,
+            skills,
+            goals,
+            pin=pin,
+            phone=phone,
+        )
+    except ValueError as error:
+        st.error(str(error))
+        return
     except db.DatabaseError as error:
         st.error(f"Could not register the candidate: {error}")
         return
@@ -815,6 +832,67 @@ def show_my_profile_page() -> None:
     if notice := st.session_state.pop("my_profile_notice", None):
         st.success(notice)
 
+    if st.session_state.get("forgot_pin_mode"):
+        st.subheader("Reset your PIN")
+        with st.form("forgot_pin_form"):
+            forgot_candidate_id = st.number_input(
+                "Candidate ID",
+                min_value=1,
+                step=1,
+                key="forgot_pin_candidate_id",
+            )
+            registered_phone = st.text_input(
+                "Registered phone number",
+                key="forgot_pin_phone",
+            )
+            new_pin = st.text_input(
+                "New 4-digit PIN",
+                type="password",
+                max_chars=4,
+                key="forgot_pin_new",
+            )
+            confirm_pin = st.text_input(
+                "Confirm new PIN",
+                type="password",
+                max_chars=4,
+                key="forgot_pin_confirm",
+            )
+            reset_submitted = st.form_submit_button(
+                "Reset PIN",
+                type="primary",
+                width="stretch",
+            )
+
+        if reset_submitted:
+            if new_pin != confirm_pin:
+                st.error("New PIN and confirmation do not match.")
+            else:
+                try:
+                    reset = db.reset_candidate_pin(
+                        int(forgot_candidate_id),
+                        registered_phone,
+                        new_pin,
+                    )
+                except ValueError:
+                    st.error("PIN must contain exactly four digits.")
+                except db.DatabaseError:
+                    st.error("Could not reset your PIN. Please try again.")
+                else:
+                    if reset:
+                        st.session_state.pop("unlocked_profile_candidate_id", None)
+                        st.session_state.pop("forgot_pin_mode", None)
+                        st.session_state["my_profile_notice"] = (
+                            "PIN reset successful, please login with new PIN"
+                        )
+                        st.rerun()
+                    else:
+                        st.error("Phone does not match")
+
+        if st.button("Back to Unlock", key="back_from_forgot_pin"):
+            st.session_state.pop("forgot_pin_mode", None)
+            st.rerun()
+        return
+
     candidate_id = int(
         st.number_input(
             "Candidate ID",
@@ -824,6 +902,11 @@ def show_my_profile_page() -> None:
             key="my_profile_candidate_id",
         )
     )
+    if st.button("Forgot PIN?", key="forgot_pin_button"):
+        st.session_state["forgot_pin_candidate_id"] = candidate_id
+        st.session_state["forgot_pin_mode"] = True
+        st.rerun()
+
     if st.session_state.get("unlocked_profile_candidate_id") != candidate_id:
         st.session_state.pop("unlocked_profile_candidate_id", None)
 

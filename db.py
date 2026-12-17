@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS candidates (
     name TEXT NOT NULL,
     skills TEXT,
     goals TEXT,
-    pin TEXT
+    pin TEXT,
+    phone TEXT
 );
 
 CREATE TABLE IF NOT EXISTS documents (
@@ -79,6 +80,8 @@ def get_connection() -> sqlite3.Connection:
         }
         if "pin" not in candidate_columns:
             connection.execute("ALTER TABLE candidates ADD COLUMN pin TEXT")
+        if "phone" not in candidate_columns:
+            connection.execute("ALTER TABLE candidates ADD COLUMN phone TEXT")
         document_columns = {
             row["name"]
             for row in connection.execute("PRAGMA table_info(documents)")
@@ -124,6 +127,11 @@ def _hash_pin(pin: str) -> str:
     return f"pbkdf2_sha256${salt.hex()}${digest.hex()}"
 
 
+def _normalize_phone(phone: str) -> str:
+    """Keep only ASCII digits so formatted phone numbers compare consistently."""
+    return "".join(character for character in phone if character in "0123456789")
+
+
 def _pin_matches(pin: str, stored_hash: str | None) -> bool:
     """Check a PIN against its stored salted hash."""
     if stored_hash is None:
@@ -150,6 +158,7 @@ def add_candidate(
     skills: str = "",
     goals: str = "",
     pin: str | None = None,
+    phone: str = "",
 ) -> int:
     """Insert a candidate and return the new candidate ID.
 
@@ -157,15 +166,54 @@ def add_candidate(
     should provide a four-digit PIN; it is stored as a salted hash.
     """
     pin_hash = _hash_pin(pin) if pin is not None else None
+    normalized_phone = _normalize_phone(phone)
+    if phone and not normalized_phone:
+        raise ValueError("Phone number must include digits.")
     with _managed_connection() as connection:
         cursor = connection.execute(
             """
-            INSERT INTO candidates (name, skills, goals, pin)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO candidates (name, skills, goals, pin, phone)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (name, skills, goals, pin_hash),
+            (name, skills, goals, pin_hash, normalized_phone),
         )
         return cursor.lastrowid
+
+
+def get_candidate_phone(candidate_id: int) -> str | None:
+    """Return a candidate's registered phone without exposing it in profile reads."""
+    with _managed_connection() as connection:
+        row = connection.execute(
+            "SELECT phone FROM candidates WHERE id = ?",
+            (candidate_id,),
+        ).fetchone()
+        return row["phone"] if row is not None else None
+
+
+def reset_candidate_pin(candidate_id: int, phone: str, new_pin: str) -> bool:
+    """Reset a PIN only when the supplied phone matches the candidate's record."""
+    normalized_phone = _normalize_phone(phone)
+    if not normalized_phone:
+        return False
+
+    with _managed_connection() as connection:
+        row = connection.execute(
+            "SELECT phone FROM candidates WHERE id = ?",
+            (candidate_id,),
+        ).fetchone()
+        if (
+            row is None
+            or not row["phone"]
+            or _normalize_phone(row["phone"]) != normalized_phone
+        ):
+            return False
+
+        pin_hash = _hash_pin(new_pin)
+        cursor = connection.execute(
+            "UPDATE candidates SET pin = ? WHERE id = ? AND phone = ?",
+            (pin_hash, candidate_id, row["phone"]),
+        )
+        return cursor.rowcount > 0
 
 
 def verify_candidate_pin(candidate_id: int, pin: str) -> bool:
