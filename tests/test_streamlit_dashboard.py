@@ -508,13 +508,10 @@ class StreamlitDashboardTests(unittest.TestCase):
         self.assertFalse(app_test.exception)
         rendered_markdown = [element.value for element in app_test.markdown]
         self.assertIn(
-            "- **[1] resume.pdf:** The candidate uses Python.",
+            '- [1] resume.pdf - "The candidate uses Python."',
             rendered_markdown,
         )
-        self.assertIn(
-            "- **[2] portfolio.txt:** The candidate built a search tool.",
-            rendered_markdown,
-        )
+        self.assertFalse(any("portfolio.txt" in item for item in rendered_markdown))
 
     def test_top_three_skills_are_displayed_as_three_chat_bullets(self) -> None:
         answer = ai.CandidateAnswer(

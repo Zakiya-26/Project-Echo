@@ -13,6 +13,7 @@ from ai import (
     AIServiceError,
     UNAVAILABLE_ANSWER,
     answer_question,
+    evidence_excerpt,
     generate_evaluation_sections,
 )
 from rag import RetrievedChunk
@@ -79,6 +80,73 @@ class GeminiAnswerTests(unittest.TestCase):
             "The candidate built a Python search application [1].",
         )
         self.assertEqual(response.evidence[0].filename, "resume.pdf")
+
+    def test_returns_only_cited_relevant_excerpt_as_evidence(self) -> None:
+        chunks = [
+            RetrievedChunk(
+                chunk_id=20,
+                candidate_id=7,
+                document_id=2,
+                source_filename="resume.pdf",
+                chunk_text=(
+                    "Alex | alex@example.com\n"
+                    "GitHub: github.com/alex\n\n"
+                    "PROJECTS\nSmartDesk - IT Helpdesk Management System\n"
+                    f"- {'Built and deployed a live IT helpdesk application. ' * 10}"
+                ),
+                score=0.8,
+            ),
+            RetrievedChunk(
+                chunk_id=21,
+                candidate_id=7,
+                document_id=3,
+                source_filename="certificate.pdf",
+                chunk_text="Earned a cloud certificate.",
+                score=0.4,
+            ),
+        ]
+        completion = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content="Completed the SmartDesk project [1]."
+                    )
+                )
+            ]
+        )
+        client = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(create=Mock(return_value=completion))
+            )
+        )
+
+        with patch("ai._get_gemini_client", return_value=(client, "test-model")):
+            response = answer_question(
+                7,
+                "What projects has the candidate completed?",
+                chunks,
+            )
+
+        self.assertEqual(len(response.evidence), 1)
+        self.assertEqual(response.evidence[0].filename, "resume.pdf")
+        self.assertIn("SmartDesk", response.evidence[0].chunk_text)
+        self.assertNotIn("certificate", response.evidence[0].chunk_text.casefold())
+        self.assertNotIn("alex@example.com", response.evidence[0].chunk_text)
+        self.assertNotIn("github", response.evidence[0].chunk_text.casefold())
+        self.assertLessEqual(len(response.evidence[0].chunk_text), 300)
+        self.assertTrue(response.evidence[0].chunk_text.endswith("..."))
+
+    def test_certificate_excerpt_excludes_unrelated_lines(self) -> None:
+        excerpt = evidence_excerpt(
+            "What Certificates does the candidate have?",
+            (
+                "MD Zakiya Banu has Juniper Certificate.\n"
+                "She has skills in Core Java and Data Structures.\n"
+                "Her career goal is Software Developer."
+            ),
+        )
+
+        self.assertEqual(excerpt, "MD Zakiya Banu has Juniper Certificate.")
 
     def test_top_three_skills_answer_is_rendered_as_three_bullets(self) -> None:
         message = SimpleNamespace(

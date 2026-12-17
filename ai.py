@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -101,6 +102,66 @@ class CandidateAnswer:
 def _unavailable_answer_for(_question: str) -> str:
     """Return the standard missing-information bullet."""
     return UNAVAILABLE_ANSWER
+
+
+def evidence_excerpt(question: str, text: str, max_chars: int = 300) -> str:
+    """Return a short, privacy-safe excerpt focused on the question's topic."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    asks_for_contact = bool(
+        re.search(
+            r"\b(?:email|phone|mobile|contact|github|linkedin|website|url|link)\b",
+            question,
+            re.I,
+        )
+    )
+    if not asks_for_contact:
+        lines = [
+            line for line in lines
+            if not re.search(
+                r"@|(?:https?://|www\.)|"
+                r"(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|in|edu|gov)\b|"
+                r"^\s*live\s*:|github|linkedin|phone|mobile|"
+                r"(?:\+?\d[\d\s().-]{7,}\d)",
+                line,
+                re.I,
+            )
+        ]
+
+    section_heading = None
+    if re.search(r"\bprojects?\b", question, re.I):
+        section_heading = re.compile(r"^\s*projects?\s*:?\s*$", re.I)
+    elif re.search(r"\bcertificates?\b|\bcertifications?\b", question, re.I):
+        section_heading = re.compile(
+            r"^\s*(?:certificates?|certifications?)\s*:?\s*$",
+            re.I,
+        )
+
+    if section_heading is not None:
+        found_section = False
+        for index, line in enumerate(lines):
+            if section_heading.match(line):
+                found_section = True
+                section = [line]
+                for following_line in lines[index + 1:]:
+                    if re.fullmatch(r"[A-Z][A-Z\s/&-]{2,}", following_line):
+                        break
+                    section.append(following_line)
+                lines = section
+                break
+        if not found_section:
+            topic_pattern = (
+                re.compile(r"\bprojects?\b", re.I)
+                if re.search(r"\bprojects?\b", question, re.I)
+                else re.compile(r"\bcertificates?\b|\bcertifications?\b", re.I)
+            )
+            matching_lines = [line for line in lines if topic_pattern.search(line)]
+            if matching_lines:
+                lines = matching_lines
+
+    excerpt = "\n".join(lines).strip()
+    if len(excerpt) > max_chars:
+        excerpt = f"{excerpt[:max_chars - 3].rstrip()}..."
+    return excerpt
 
 
 def _is_retryable(error: APIError) -> bool:
@@ -225,22 +286,24 @@ def answer_question(
     if candidate_profile is not None:
         if candidate_profile.get("id") != candidate_id:
             raise ValueError("Candidate profile does not match the requested ID.")
-        profile_fields = {
-            "name": candidate_profile.get("name") or "",
-            "technical_skills": candidate_profile.get("skills") or "",
-            "career_goals": candidate_profile.get("goals") or "",
-        }
-        if profile_fields["technical_skills"] or profile_fields["career_goals"]:
+        profile_fields = []
+        if re.search(r"\bname\b", question, re.I):
+            name = candidate_profile.get("name") or ""
+            if name:
+                profile_fields.append(f"Candidate name: {name}")
+        if re.search(r"\bskills?\b|\blanguages?\b", question, re.I):
+            skills = candidate_profile.get("skills") or ""
+            if skills:
+                profile_fields.append(f"Candidate-provided technical skills: {skills}")
+        if re.search(r"\bgoals?\b|\bcareer\b", question, re.I):
+            goals = candidate_profile.get("goals") or ""
+            if goals:
+                profile_fields.append(f"Candidate-provided career goals: {goals}")
+        if profile_fields:
             profile_evidence = Evidence(
                 source_id="[Profile]",
                 filename="Candidate profile",
-                chunk_text=(
-                    f"Candidate name: {profile_fields['name']}\n"
-                    f"Candidate-provided technical skills: "
-                    f"{profile_fields['technical_skills']}\n"
-                    f"Candidate-provided career goals: "
-                    f"{profile_fields['career_goals']}"
-                ),
+                chunk_text="\n".join(profile_fields),
             )
 
     if not retrieved_chunks and profile_evidence is None:
@@ -250,7 +313,7 @@ def answer_question(
         Evidence(
             source_id=f"[{index}]",
             filename=chunk.source_filename,
-            chunk_text=chunk.chunk_text,
+            chunk_text=evidence_excerpt(question, chunk.chunk_text),
         )
         for index, chunk in enumerate(retrieved_chunks, start=1)
     )
@@ -287,9 +350,17 @@ def answer_question(
     }:
         return CandidateAnswer(unavailable_answer, ())
 
-    if not any(item.source_id in answer for item in evidence):
+    cited_ids = {
+        citation.casefold()
+        for citation in re.findall(r"\[(?:\d+|Profile)\]", answer, re.I)
+    }
+    used_evidence = tuple(
+        item for item in evidence if item.source_id.casefold() in cited_ids
+    )
+    if not used_evidence:
         answer = f"{answer.rstrip()} {evidence[0].source_id}"
-    return CandidateAnswer(answer, evidence)
+        used_evidence = (evidence[0],)
+    return CandidateAnswer(answer, used_evidence)
 
 
 def generate_evaluation_sections(

@@ -32,6 +32,15 @@ class RetrievalTests(unittest.TestCase):
                 "Earned a Certificate in cloud security.",
             ],
         )
+        db.add_chunk(
+            self.candidate_id,
+            "resume.pdf",
+            (
+                "PROJECTS\nSmartDesk - IT Helpdesk Management System\n"
+                "- Built and deployed a live IT helpdesk web application."
+            ),
+            self.resume_id,
+        )
 
         other_resume_id = db.add_document(
             self.other_candidate_id,
@@ -64,14 +73,30 @@ class RetrievalTests(unittest.TestCase):
             all(result.candidate_id == self.candidate_id for result in results)
         )
 
-    def test_returns_candidate_chunks_when_no_relevant_match_exists(self) -> None:
+    def test_returns_no_chunks_when_no_relevant_match_exists(self) -> None:
         results = retrieve_relevant_chunks(
             self.candidate_id,
             "Quantum geology and ocean temperatures",
         )
-        self.assertEqual(len(results), 4)
-        self.assertTrue(
-            all(result.candidate_id == self.candidate_id for result in results)
+        self.assertEqual(results, [])
+
+    def test_project_and_certificate_questions_return_only_matching_chunks(self) -> None:
+        project_results = retrieve_relevant_chunks(
+            self.candidate_id,
+            "What projects has the candidate completed?",
+        )
+        certificate_results = retrieve_relevant_chunks(
+            self.candidate_id,
+            "What certificates does the candidate have?",
+        )
+
+        self.assertEqual(len(project_results), 1)
+        self.assertIn("SmartDesk", project_results[0].chunk_text)
+        self.assertEqual(len(certificate_results), 1)
+        self.assertIn("Certificate", certificate_results[0].chunk_text)
+        self.assertNotIn(
+            project_results[0].chunk_id,
+            {chunk.chunk_id for chunk in certificate_results},
         )
 
     def test_broad_questions_return_up_to_five_candidate_chunks(self) -> None:

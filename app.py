@@ -1339,7 +1339,11 @@ def show_processing_result(result: ProcessingResult) -> None:
         st.error(message)
 
 
-def display_chat_evidence(source: str | None) -> None:
+def display_chat_evidence(
+    source: str | None,
+    question: str = "",
+    answer: str = "",
+) -> None:
     """Display stored evidence chunks, supporting older filename-only records."""
     if not source:
         return
@@ -1353,14 +1357,33 @@ def display_chat_evidence(source: str | None) -> None:
     if not isinstance(evidence_items, list) or not evidence_items:
         return
 
+    cited_ids = {
+        citation.casefold()
+        for citation in re.findall(r"\[(?:\d+|Profile)\]", answer, re.I)
+    }
+    if cited_ids:
+        evidence_items = [
+            item for item in evidence_items
+            if isinstance(item, dict)
+            and str(item.get("source_id", "")).casefold() in cited_ids
+        ]
+    elif len(evidence_items) > 1:
+        evidence_items = evidence_items[:1]
+    if not evidence_items:
+        return
+
     with st.expander("Supporting evidence"):
         for item in evidence_items:
             if not isinstance(item, dict):
                 continue
+            excerpt = ai.evidence_excerpt(
+                question,
+                str(item.get("chunk_text", "")),
+            )
             st.markdown(
-                f"- **{item.get('source_id', '')} "
-                f"{item.get('filename', 'Source document')}:** "
-                f"{item.get('chunk_text', '')}"
+                f"- {item.get('source_id', '')} "
+                f"{item.get('filename', 'Source document')} - "
+                f'"{excerpt}"'
             )
 
 
@@ -1438,7 +1461,11 @@ def show_recruiter_chat(candidates: list[dict]) -> None:
                 st.write(chat["question"])
         with st.chat_message("assistant"):
             st.markdown(chat["answer"])
-            display_chat_evidence(chat["source"])
+            display_chat_evidence(
+                chat["source"],
+                chat["question"],
+                chat["answer"],
+            )
 
     st.markdown("#### Suggested questions")
     example_columns = st.columns(4)
@@ -1521,7 +1548,11 @@ def show_recruiter_chat(candidates: list[dict]) -> None:
                     ],
                     ensure_ascii=False,
                 )
-                display_chat_evidence(evidence_json)
+                display_chat_evidence(
+                    evidence_json,
+                    question.strip(),
+                    response.answer,
+                )
     except ai.AIConfigurationError:
         st.error("AI chat isn't ready yet. Please contact your administrator.")
     except ai.AIServiceError:

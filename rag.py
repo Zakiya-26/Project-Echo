@@ -19,6 +19,8 @@ _STOP_WORDS = {
     "at",
     "be",
     "by",
+    "candidate",
+    "completed",
     "does",
     "for",
     "from",
@@ -73,6 +75,10 @@ def _tokenize(text: str) -> list[str]:
 
 def _normalize_token(token: str) -> str:
     """Normalize common English plurals to their singular form."""
+    if token == "does":
+        return token
+    if token in {"certification", "certifications"}:
+        return "certificate"
     if len(token) > 4 and token.endswith("ies"):
         return token[:-3] + "y"
     if len(token) > 4 and token.endswith(("ches", "shes", "sses", "xes", "zes")):
@@ -132,13 +138,13 @@ def retrieve_relevant_chunks(
     candidate_id: int,
     question: str,
     top_k: int = 5,
-    min_score: float = 0.2,
+    min_score: float = 0.05,
 ) -> list[RetrievedChunk]:
     """Rank the selected candidate's chunks against a recruiter question.
 
     A simple TF-IDF cosine score is used instead of embeddings. Broad questions
-    and queries with no keyword matches return up to five chunks for this
-    candidate so the answer model can summarize or inspect the available data.
+    return up to five chunks for this candidate. Focused questions return only
+    chunks that meet the relevance threshold.
     """
     if top_k <= 0:
         raise ValueError("top_k must be greater than zero.")
@@ -164,7 +170,10 @@ def retrieve_relevant_chunks(
 
     question_tokens = _tokenize(question)
 
-    tokenized_chunks = [_tokenize(chunk["chunk_text"]) for chunk in chunks]
+    tokenized_chunks = [
+        _tokenize(f"{chunk['document_name']} {chunk['chunk_text']}")
+        for chunk in chunks
+    ]
     document_frequency: Counter[str] = Counter()
     for tokens in tokenized_chunks:
         document_frequency.update(set(tokens))
@@ -186,17 +195,7 @@ def retrieve_relevant_chunks(
 
     scored_chunks.sort(key=lambda result: (-result[0], result[1]))
     if not scored_chunks:
-        return [
-            RetrievedChunk(
-                chunk_id=chunk["id"],
-                candidate_id=chunk["candidate_id"],
-                document_id=chunk["document_id"],
-                source_filename=chunk["document_name"],
-                chunk_text=chunk["chunk_text"],
-                score=0.0,
-            )
-            for chunk in chunks[:top_k]
-        ]
+        return []
 
     return [
         RetrievedChunk(
