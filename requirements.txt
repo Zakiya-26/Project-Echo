@@ -1,0 +1,6 @@
+fastapi
+openai
+pypdf>=5.0
+python-dotenv
+streamlit
+uvicorn[standard]

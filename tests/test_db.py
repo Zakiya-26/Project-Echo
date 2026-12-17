@@ -1,0 +1,167 @@
+"""Tests for the Project ECHO SQLite helper functions."""
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+import db
+
+
+class DatabaseTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.original_database_path = db.DATABASE_PATH
+        db.DATABASE_PATH = Path(self.temp_dir.name) / "data" / "test.db"
+
+    def tearDown(self) -> None:
+        db.DATABASE_PATH = self.original_database_path
+        self.temp_dir.cleanup()
+
+    def test_creates_tables_and_stores_candidate_data(self) -> None:
+        candidate_id = db.add_candidate("Alex", "Python, SQL", "Build AI tools")
+
+        self.assertEqual(
+            db.get_candidate(candidate_id),
+            {
+                "id": candidate_id,
+                "name": "Alex",
+                "skills": "Python, SQL",
+                "goals": "Build AI tools",
+            },
+        )
+        self.assertIsNone(db.get_candidate(-1))
+        db.add_candidate("Sam", "Java", "Lead a team")
+        self.assertEqual(
+            [candidate["name"] for candidate in db.get_all_candidates()],
+            ["Sam", "Alex"],
+        )
+
+        connection = db.get_connection()
+        try:
+            table_names = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+        finally:
+            connection.close()
+
+        self.assertTrue(
+            {"candidates", "documents", "chunks", "chats", "evaluations"}
+            .issubset(table_names)
+        )
+
+    def test_stores_document_chunks_chats_and_evaluations(self) -> None:
+        candidate_id = db.add_candidate("Alex")
+
+        document_id = db.add_document(
+            candidate_id, "resume.pdf", "uploads/resume.pdf", "Resume"
+        )
+        chunk_id = db.add_chunk(
+            candidate_id,
+            "resume.pdf",
+            "Built a search application.",
+            document_id,
+        )
+        chat_id = db.save_chat(
+            candidate_id,
+            "What projects?",
+            "A search application.",
+            "resume.pdf",
+        )
+        evaluation_id = db.save_evaluation(
+            candidate_id, "Strong software experience."
+        )
+
+        self.assertGreater(document_id, 0)
+        self.assertGreater(chunk_id, 0)
+        self.assertGreater(chat_id, 0)
+        self.assertGreater(evaluation_id, 0)
+        self.assertEqual(
+            db.get_chunks(candidate_id),
+            [
+                {
+                    "id": chunk_id,
+                    "candidate_id": candidate_id,
+                    "document_id": document_id,
+                    "document_name": "resume.pdf",
+                    "chunk_text": "Built a search application.",
+                }
+            ],
+        )
+        self.assertEqual(
+            db.get_documents(candidate_id),
+            [
+                {
+                    "id": document_id,
+                    "candidate_id": candidate_id,
+                    "filename": "resume.pdf",
+                    "filepath": "uploads/resume.pdf",
+                    "category": "Resume",
+                    "chunk_count": 1,
+                }
+            ],
+        )
+
+    def test_database_errors_are_reported(self) -> None:
+        with self.assertRaises(db.DatabaseError):
+            db.add_document(-1, "resume.pdf", "uploads/resume.pdf")
+
+    def test_gets_latest_evaluation_for_selected_candidate(self) -> None:
+        first_candidate_id = db.add_candidate("Alex")
+        second_candidate_id = db.add_candidate("Sam")
+        db.save_evaluation(first_candidate_id, "First report")
+        db.save_evaluation(second_candidate_id, "Sam report")
+        db.save_evaluation(first_candidate_id, "Latest report")
+
+        self.assertEqual(
+            db.get_latest_evaluation(first_candidate_id)["report"],
+            "Latest report",
+        )
+        self.assertIsNone(db.get_latest_evaluation(-1))
+
+    def test_adds_category_column_to_an_existing_database(self) -> None:
+        db.DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(db.DATABASE_PATH)
+        connection.executescript(
+            """
+            CREATE TABLE candidates (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                skills TEXT,
+                goals TEXT
+            );
+            CREATE TABLE documents (
+                id INTEGER PRIMARY KEY,
+                candidate_id INTEGER NOT NULL,
+                filename TEXT NOT NULL,
+                filepath TEXT NOT NULL
+            );
+            CREATE TABLE chunks (
+                id INTEGER PRIMARY KEY,
+                candidate_id INTEGER NOT NULL,
+                document_name TEXT NOT NULL,
+                chunk_text TEXT NOT NULL
+            );
+            INSERT INTO candidates (id, name) VALUES (1, 'Alex');
+            INSERT INTO documents (candidate_id, filename, filepath)
+            VALUES (1, 'old.pdf', 'uploads/old.pdf');
+            INSERT INTO chunks (candidate_id, document_name, chunk_text)
+            VALUES (1, 'old.pdf', 'Previously stored text.');
+            """
+        )
+        connection.commit()
+        connection.close()
+
+        documents = db.get_documents(1)
+
+        self.assertEqual(documents[0]["filename"], "old.pdf")
+        self.assertIsNone(documents[0]["category"])
+        self.assertEqual(db.get_chunks(1)[0]["chunk_text"], "Previously stored text.")
+        self.assertIsNone(db.get_chunks(1)[0]["document_id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
