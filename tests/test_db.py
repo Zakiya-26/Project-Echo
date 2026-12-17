@@ -79,6 +79,41 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             db.add_candidate("Invalid", pin="12")
 
+    def test_update_candidate_sets_pin_only_when_one_is_missing(self) -> None:
+        legacy_candidate_id = db.add_candidate(
+            "Legacy",
+            "Python",
+            "Build tools",
+        )
+        pinned_candidate_id = db.add_candidate(
+            "Protected",
+            "Java",
+            "Build services",
+            pin="1234",
+        )
+
+        self.assertTrue(
+            db.update_candidate(
+                legacy_candidate_id,
+                "Legacy",
+                "Python",
+                "Build tools",
+                pin="4821",
+            )
+        )
+        self.assertTrue(db.verify_candidate_pin(legacy_candidate_id, "4821"))
+        self.assertFalse(
+            db.update_candidate(
+                pinned_candidate_id,
+                "Protected",
+                "Java",
+                "Build services",
+                pin="4821",
+            )
+        )
+        self.assertTrue(db.verify_candidate_pin(pinned_candidate_id, "1234"))
+        self.assertFalse(db.verify_candidate_pin(pinned_candidate_id, "4821"))
+
     def test_updates_candidate_and_deletes_all_dependent_records(self) -> None:
         candidate_id = db.add_candidate("Alex", "Python", "Build tools")
         other_candidate_id = db.add_candidate("Sam", "Java", "Build services")

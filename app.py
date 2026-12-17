@@ -804,7 +804,7 @@ def show_candidate_directory(candidates: list[dict]) -> None:
 
 
 def show_my_profile_page() -> None:
-    """Allow a candidate to edit or delete a profile after PIN verification."""
+    """Allow candidates to manage profiles after PIN verification or setup."""
     show_page_heading(
         "My Profile",
         "Unlock your profile with your candidate ID and private PIN.",
@@ -815,58 +815,102 @@ def show_my_profile_page() -> None:
     if notice := st.session_state.pop("my_profile_notice", None):
         st.success(notice)
 
-    wrong_credentials = False
-    with st.form("unlock_my_profile_form"):
-        candidate_id = st.number_input(
+    candidate_id = int(
+        st.number_input(
             "Candidate ID",
             min_value=1,
             step=1,
             value=1,
             key="my_profile_candidate_id",
         )
-        pin = st.text_input(
-            "4-digit PIN",
-            type="password",
-            max_chars=4,
-            key="my_profile_pin",
-        )
-        unlock_submitted = st.form_submit_button(
-            "Unlock My Profile",
-            type="primary",
-            width="stretch",
-        )
+    )
+    if st.session_state.get("unlocked_profile_candidate_id") != candidate_id:
+        st.session_state.pop("unlocked_profile_candidate_id", None)
 
-    if unlock_submitted:
-        try:
-            is_valid_pin = db.verify_candidate_pin(int(candidate_id), pin)
-        except db.DatabaseError:
-            st.error("Could not verify the profile. Please try again.")
-            return
+    try:
+        candidate = db.get_candidate(candidate_id)
+        has_pin = db.candidate_has_pin(candidate_id)
+    except db.DatabaseError:
+        st.error("Could not load this profile. Please try again.")
+        return
 
-        if is_valid_pin:
-            st.session_state["unlocked_profile_candidate_id"] = int(candidate_id)
+    if candidate is None:
+        st.info("No candidate profile found for this ID.")
+        return
+
+    wrong_credentials = False
+    unlocked_candidate_id = st.session_state.get(
+        "unlocked_profile_candidate_id"
+    )
+    if unlocked_candidate_id != candidate_id:
+        if has_pin:
+            with st.form("unlock_my_profile_form"):
+                pin = st.text_input(
+                    "4-digit PIN",
+                    type="password",
+                    max_chars=4,
+                    key="my_profile_pin",
+                )
+                unlock_submitted = st.form_submit_button(
+                    "Unlock My Profile",
+                    type="primary",
+                    width="stretch",
+                )
+
+            if unlock_submitted:
+                try:
+                    is_valid_pin = db.verify_candidate_pin(candidate_id, pin)
+                except db.DatabaseError:
+                    st.error("Could not verify the profile. Please try again.")
+                    return
+
+                if is_valid_pin:
+                    st.session_state["unlocked_profile_candidate_id"] = candidate_id
+                else:
+                    wrong_credentials = True
         else:
-            st.session_state.pop("unlocked_profile_candidate_id", None)
-            wrong_credentials = True
+            st.markdown("**No PIN set for this old profile. Set a new PIN now:**")
+            with st.form("set_legacy_profile_pin_form"):
+                new_pin = st.text_input(
+                    "New 4-digit PIN",
+                    type="password",
+                    max_chars=4,
+                    key="my_profile_new_pin",
+                )
+                set_pin_submitted = st.form_submit_button(
+                    "Set PIN & Unlock",
+                    type="primary",
+                    width="stretch",
+                )
+
+            if set_pin_submitted:
+                try:
+                    pin_set = db.update_candidate(
+                        candidate_id,
+                        candidate["name"] or "",
+                        candidate["skills"] or "",
+                        candidate["goals"] or "",
+                        pin=new_pin,
+                    )
+                except ValueError:
+                    st.error("PIN must contain exactly four digits.")
+                except db.DatabaseError:
+                    st.error("Could not set your PIN. Please try again.")
+                else:
+                    if pin_set:
+                        st.session_state["unlocked_profile_candidate_id"] = (
+                            candidate_id
+                        )
+                        st.rerun()
+                    else:
+                        st.error("Could not set your PIN. Please refresh and try again.")
 
     if wrong_credentials:
         st.error("Wrong ID or PIN. You cannot edit others' details.")
         return
 
-    unlocked_candidate_id = st.session_state.get(
-        "unlocked_profile_candidate_id"
-    )
-    if unlocked_candidate_id is None:
-        return
-
-    try:
-        candidate = db.get_candidate(unlocked_candidate_id)
-    except db.DatabaseError:
-        st.error("Could not load this profile. Please try again.")
-        return
-    if candidate is None:
-        st.session_state.pop("unlocked_profile_candidate_id", None)
-        st.info("This candidate profile is no longer available.")
+    unlocked_candidate_id = st.session_state.get("unlocked_profile_candidate_id")
+    if unlocked_candidate_id != candidate_id:
         return
 
     st.success(f"Profile unlocked for candidate ID {unlocked_candidate_id}.")

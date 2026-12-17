@@ -178,14 +178,37 @@ def verify_candidate_pin(candidate_id: int, pin: str) -> bool:
         return row is not None and _pin_matches(pin, row["pin"])
 
 
+def candidate_has_pin(candidate_id: int) -> bool:
+    """Return whether an existing candidate has a non-empty stored PIN."""
+    with _managed_connection() as connection:
+        row = connection.execute(
+            "SELECT pin FROM candidates WHERE id = ?",
+            (candidate_id,),
+        ).fetchone()
+        return row is not None and bool(row["pin"])
+
+
 def update_candidate(
     cid: int,
     name: str,
     skills: str,
     goals: str,
+    pin: str | None = None,
 ) -> bool:
-    """Update profile details and report whether a candidate was changed."""
+    """Update profile details and optionally set a PIN that is still missing."""
+    pin_hash = _hash_pin(pin) if pin is not None else None
     with _managed_connection() as connection:
+        if pin_hash is not None:
+            cursor = connection.execute(
+                """
+                UPDATE candidates
+                SET name = ?, skills = ?, goals = ?, pin = ?
+                WHERE id = ? AND (pin IS NULL OR pin = '')
+                """,
+                (name, skills, goals, pin_hash, cid),
+            )
+            return cursor.rowcount > 0
+
         cursor = connection.execute(
             """
             UPDATE candidates

@@ -168,7 +168,7 @@ class StreamlitDashboardTests(unittest.TestCase):
         )
         app_test.number_input(key="my_profile_candidate_id").set_value(
             candidate_id
-        )
+        ).run(timeout=30)
         app_test.text_input(key="my_profile_pin").set_value("0000")
         unlock_button = next(
             button
@@ -188,6 +188,60 @@ class StreamlitDashboardTests(unittest.TestCase):
                 for element in app_test.text_input
             )
         )
+
+    def test_my_profile_legacy_candidate_can_set_pin_and_edit_details(self) -> None:
+        candidate_id = db.add_candidate(
+            "Legacy Candidate",
+            "Python",
+            "Build tools",
+        )
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        app_test = AppTest.from_file(str(app_path)).run(timeout=30)
+        self.choose_role(app_test, "candidate")
+        app_test.sidebar.radio[0].set_value("My Profile - Edit/Delete").run(
+            timeout=30
+        )
+        app_test.number_input(key="my_profile_candidate_id").set_value(
+            candidate_id
+        ).run(timeout=30)
+
+        self.assertTrue(
+            any(
+                "No PIN set for this old profile. Set a new PIN now:"
+                in element.value
+                for element in app_test.markdown
+            )
+        )
+        app_test.text_input(key="my_profile_new_pin").set_value("4821")
+        next(
+            button
+            for button in app_test.form_submit_button
+            if button.label == "Set PIN & Unlock"
+        ).click().run(timeout=30)
+
+        self.assertFalse(app_test.exception)
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "4821"))
+        app_test.text_input(key=f"my_profile_name_{candidate_id}").set_value(
+            "Updated Legacy Candidate"
+        )
+        app_test.text_area(key=f"my_profile_skills_{candidate_id}").set_value(
+            "Python, SQL"
+        )
+        app_test.text_area(key=f"my_profile_goals_{candidate_id}").set_value(
+            "Build reliable tools"
+        )
+        next(
+            button
+            for button in app_test.form_submit_button
+            if button.label == "Update My Details"
+        ).click().run(timeout=30)
+
+        self.assertFalse(app_test.exception)
+        self.assertEqual(
+            db.get_candidate(candidate_id)["name"],
+            "Updated Legacy Candidate",
+        )
+        self.assertTrue(db.verify_candidate_pin(candidate_id, "4821"))
 
     def test_my_profile_unlock_updates_candidate_details(self) -> None:
         candidate_id = db.add_candidate(
