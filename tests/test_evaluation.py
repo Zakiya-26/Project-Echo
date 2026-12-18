@@ -117,7 +117,7 @@ class CandidateEvaluationTests(unittest.TestCase):
         candidate_id = db.add_candidate("Taylor")
         profile = db.get_candidate(candidate_id)
 
-        with patch("ai._request_gemini_response") as request:
+        with patch("ai._request_ai_response") as request:
             sections = ai.generate_evaluation_sections(profile, [])
 
         self.assertIn(

@@ -168,16 +168,16 @@ class SRSIntegrationTests(unittest.TestCase):
         )
 
         with patch(
-            "backend.ai._request_gemini_response",
+            "backend.ai._request_ai_response",
             return_value="Jordan earned a Cloud Security Certificate [1].",
-        ) as gemini:
+        ) as ai_request:
             answer = submit_chat_question(
                 candidate_id,
                 "Which certificate did Jordan earn?",
             )
         self.assertIn("[1]", answer.answer)
         self.assertEqual(answer.evidence[0].filename, "resume.pdf")
-        self.assertIn("resume.pdf", gemini.call_args.args[1])
+        self.assertIn("resume.pdf", ai_request.call_args.args[1])
         history = db.get_chat_history(candidate_id)
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["question"], "Which certificate did Jordan earn?")
@@ -191,7 +191,7 @@ class SRSIntegrationTests(unittest.TestCase):
             "6. Overall Summary\nDocumented Python and SQL experience."
         )
         with patch(
-            "backend.ai._request_gemini_response",
+            "backend.ai._request_ai_response",
             return_value=report_sections,
         ):
             report_response = self.client.post(f"/report/{candidate_id}")
@@ -205,7 +205,7 @@ class SRSIntegrationTests(unittest.TestCase):
         self.assertEqual(candidate_response.json()["name"], "Jordan Example")
 
         with patch(
-            "backend.ai._request_gemini_response",
+            "backend.ai._request_ai_response",
             return_value="Jordan earned a Cloud Security Certificate [1].",
         ):
             chat_response = self.client.post(
@@ -225,14 +225,14 @@ class SRSIntegrationTests(unittest.TestCase):
 
     def test_unavailable_information_and_api_errors_are_safe(self) -> None:
         candidate_id = db.add_candidate("No Documents Candidate")
-        with patch("ai._request_gemini_response") as gemini:
+        with patch("ai._request_ai_response") as ai_request:
             response = submit_chat_question(
                 candidate_id,
                 "What hobbies are documented?",
             )
         self.assertEqual(response.answer, ai.UNAVAILABLE_ANSWER)
         self.assertEqual(response.evidence, ())
-        gemini.assert_not_called()
+        ai_request.assert_not_called()
         self.assertEqual(len(db.get_chat_history(candidate_id)), 1)
 
         self.assertEqual(self.client.get("/candidate/0").status_code, 422)
@@ -257,7 +257,7 @@ class SRSIntegrationTests(unittest.TestCase):
             ["Documented Python skills."],
         )
         with patch(
-            "backend.ai._request_gemini_response",
+            "backend.ai._request_ai_response",
             return_value=ai.UNAVAILABLE_ANSWER,
         ):
             unsupported = submit_chat_question(
@@ -268,7 +268,7 @@ class SRSIntegrationTests(unittest.TestCase):
         self.assertEqual(unsupported.evidence, ())
 
         with patch(
-            "backend.ai._request_gemini_response",
+            "backend.ai._request_ai_response",
             side_effect=ai.AIServiceError("provider internals"),
         ):
             failure = self.client.post(
@@ -288,17 +288,17 @@ class SRSIntegrationTests(unittest.TestCase):
             "Build reliable data products",
         )
         with patch(
-            "backend.ai._request_gemini_response",
+            "backend.ai._request_ai_response",
             return_value=(
                 "Jordan's career goal is to build reliable data products [Profile]."
             ),
-        ) as gemini:
+        ) as ai_request:
             response = submit_chat_question(
                 candidate_id,
                 "What are Jordan's career goals?",
             )
 
-        self.assertIn("Build reliable data products", gemini.call_args.args[1])
+        self.assertIn("Build reliable data products", ai_request.call_args.args[1])
         self.assertEqual(
             response.evidence[0].filename,
             "Candidate profile",
@@ -352,18 +352,18 @@ class SRSIntegrationTests(unittest.TestCase):
             ),
         )
         with patch(
-            "backend.ai._request_gemini_response",
+            "backend.ai._request_ai_response",
             side_effect=[answer for _, answer in questions_and_answers],
-        ) as gemini:
+        ) as ai_request:
             for question, expected_answer in questions_and_answers:
                 with self.subTest(question=question):
                     response = submit_chat_question(candidate_id, question)
                     self.assertIn(expected_answer, response.answer)
                     self.assertTrue(response.evidence)
 
-        self.assertEqual(gemini.call_count, len(questions_and_answers))
+        self.assertEqual(ai_request.call_count, len(questions_and_answers))
         combined_prompts = "\n".join(
-            call.args[1] for call in gemini.call_args_list
+            call.args[1] for call in ai_request.call_args_list
         )
         self.assertIn("Python", combined_prompts)
         self.assertIn("Cloud Security Certificate", combined_prompts)

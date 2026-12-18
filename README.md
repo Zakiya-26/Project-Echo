@@ -3,7 +3,7 @@
 Project ECHO is a college project that helps recruiters review candidate
 profiles and documents through a simple dashboard. It extracts text from
 uploaded PDF and TXT files, retrieves candidate-specific information, and
-uses Google's Gemini API to answer questions with supporting evidence.
+uses Groq's API to answer questions with supporting evidence.
 
 The project also provides candidate evaluation reports and a REST API. See the
 [Software Requirements Specification](docs/SRS.md) for the original project
@@ -64,8 +64,8 @@ PDFs; image-only or scanned PDFs may not contain extractable text.
 | FastAPI and Pydantic | REST API and request/response validation |
 | SQLite | Local candidate, document, chunk, chat, and report storage |
 | pypdf | PDF text extraction |
-| Google Gemini API | Context-grounded answers and evaluation sections |
-| OpenAI Python client | Gemini's OpenAI-compatible API interface |
+| Groq API | Context-grounded answers and evaluation sections |
+| OpenAI Python SDK | Groq-compatible chat completions |
 | python-dotenv | Loading local environment configuration |
 
 ## 6. System architecture
@@ -73,7 +73,7 @@ PDFs; image-only or scanned PDFs may not contain extractable text.
 The Streamlit interface and FastAPI routes share the same backend workflows.
 Document processing writes candidate-linked chunks to SQLite. The RAG module
 retrieves candidate-scoped chunks, and the AI module sends only the selected
-candidate's available evidence and profile fields to Gemini.
+candidate's available evidence and profile fields to Groq.
 
 ```mermaid
 flowchart LR
@@ -86,8 +86,8 @@ flowchart LR
     Processor[PDF/TXT document processor] --> DB
     RAG --> DB
     Backend --> AI[Grounded AI module]
-    AI --> Gemini[Gemini OpenAI-compatible API]
-    Gemini --> AI
+    AI --> Groq[Groq API]
+    Groq --> AI
     AI --> Backend
     Backend --> UI
     Backend --> API
@@ -102,10 +102,10 @@ Project_Echo/
 ├── db.py                        # SQLite schema and database operations
 ├── document_processor.py        # PDF/TXT extraction, cleaning, and chunking
 ├── rag.py                       # Candidate-scoped lexical retrieval
-├── ai.py                        # Gemini integration and grounded prompts
+├── ai.py                        # Groq integration and grounded prompts
 ├── api.py                       # FastAPI application and endpoints
 ├── requirements.txt             # Python dependencies
-├── .env                         # Local Gemini configuration (not committed)
+├── .env                         # Local Groq configuration (not committed)
 ├── .gitignore                   # Excludes local secrets and generated data
 ├── README.md                    # Project documentation
 ├── data/
@@ -129,7 +129,7 @@ excluded from Git by `.gitignore`.
 | FR-2 | Document upload | Supports categorized PDF/TXT documents for a selected candidate. |
 | FR-3 | Document processing | Extracts and cleans text, chunks it, and stores candidate-linked chunks. |
 | FR-4 | Information retrieval | Ranks document chunks for a question within the selected candidate. |
-| FR-5 | AI question answering | Uses retrieved evidence and available profile fields as Gemini context. |
+| FR-5 | AI question answering | Uses retrieved evidence and available profile fields as Groq context. |
 | FR-6 | Evidence display | Shows evidence identifiers, source names, and excerpt text. |
 | FR-7 | Candidate evaluation | Generates and saves a structured evaluation report. |
 | FR-8 | Candidate retrieval | Retrieves profile data from SQLite by candidate ID. |
@@ -165,7 +165,7 @@ an embedding model or vector database.
 4. It returns up to five chunks by default, together with source filenames
    and relevance scores.
 5. Broad questions and questions without a lexical match fall back to up to
-   five chunks from the same candidate so Gemini can inspect available data.
+   five chunks from the same candidate so Groq can inspect available data.
 6. Available candidate-entered skills and career goals are separately labeled
    as **Candidate profile** evidence.
 7. The AI module receives the question and supplied evidence. The response and
@@ -174,19 +174,20 @@ an embedding model or vector database.
 The selected candidate ID is used during retrieval and checked before AI
 generation to prevent mixing candidate data.
 
-## 11. Gemini API integration
+## 11. Groq API integration
 
-`ai.py` uses Google's OpenAI-compatible Gemini endpoint through the OpenAI
-Python client. It loads the API key from `.env`, supplies a system prompt that
-restricts answers to the provided context, and asks the model to cite evidence.
-If there is no document or profile evidence, the application returns a
-plain-language unavailable-information response without calling Gemini.
+`ai.py` uses the OpenAI Python SDK with Groq's compatible chat-completions API.
+It loads `GROQ_API_KEY` from `.env`, includes instructions that restrict
+answers to the provided context, and asks the model to cite evidence. If there
+is no document or profile evidence, the application returns a plain-language
+unavailable-information response without calling Groq.
 
-Temporary Gemini failures are logged and retried with bounded timeouts and
-fallback models. API-key and provider failures are converted to application
-errors that the Streamlit UI and FastAPI can handle safely.
+Temporary Groq failures are logged and retried with bounded timeouts. The
+model is selected by `GROQ_MODEL`, which defaults to
+`llama-3.3-70b-versatile`. API-key and provider failures are converted to
+application errors that the Streamlit UI and FastAPI can handle safely.
 
-The Gemini integration sends candidate information to Google's API. Use only
+The Groq integration sends candidate information to Groq's API. Use only
 data you are authorized to process, and do not commit API keys or candidate
 documents to the repository.
 
@@ -215,12 +216,12 @@ Python directly:
 Create a `.env` file in the project root:
 
 ```env
-GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3.5-flash-lite
+GROQ_API_KEY=your_groq_api_key_here
+GROQ_MODEL=llama-3.3-70b-versatile
 ```
 
-Replace the placeholder with a valid Gemini API key. `GEMINI_MODEL` is
-optional; the application also has a default model and configured fallbacks.
+Replace the placeholder with a valid Groq API key. `GROQ_MODEL` is optional;
+the application uses `llama-3.3-70b-versatile` by default.
 The `.env` file is listed in `.gitignore` and must not be committed.
 
 ## 14. Run Streamlit
@@ -337,8 +338,8 @@ Or use the virtual environment interpreter directly:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Tests use temporary databases and files. Gemini calls are mocked, so the suite
-does not require a live API key or send test data to Gemini. Coverage includes
+Tests use temporary databases and files. Groq calls are mocked, so the suite
+does not require a live API key or send test data to Groq. Coverage includes
 database creation and migrations, candidate registration and isolation,
 Streamlit navigation and form/upload flows, PDF/TXT extraction, chunking,
 retrieval, grounded chat and evidence, report persistence, API responses, and
@@ -358,7 +359,7 @@ python -m py_compile app.py backend.py db.py document_processor.py rag.py ai.py 
 - Add document deletion, candidate editing, and retention controls.
 - Add background processing for large uploads.
 - Add deployment configuration, monitoring, and database backup tools.
-- Add optional live Gemini integration tests in a controlled environment.
+- Add optional live Groq integration tests in a controlled environment.
 
 ---
 

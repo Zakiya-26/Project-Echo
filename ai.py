@@ -1,4 +1,4 @@
-"""Grounded candidate answers using Gemini's OpenAI-compatible API."""
+"""Grounded candidate answers using Groq's OpenAI-compatible API."""
 
 import json
 import logging
@@ -16,14 +16,13 @@ from rag import RetrievedChunk
 
 
 PROJECT_ROOT = Path(__file__).parent
-GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 UNAVAILABLE_ANSWER = (
     "- Not available in provided data"
 )
-MAX_GEMINI_RETRIES = 3
+MAX_AI_RETRIES = 3
 RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
-GEMINI_FALLBACK_MODELS = ("gemini-3.5-flash-lite",)
-GEMINI_REQUEST_TIMEOUT_SECONDS = 6.0
+AI_REQUEST_TIMEOUT_SECONDS = 6.0
 LOGGER = logging.getLogger(__name__)
 
 SYSTEM_INSTRUCTIONS = """You are Project ECHO.
@@ -71,11 +70,11 @@ application adds those sections from verified profile and source data.
 
 
 class AIConfigurationError(Exception):
-    """Raised when Gemini is not configured correctly."""
+    """Raised when AI provider configuration is invalid."""
 
 
 class AIServiceError(Exception):
-    """Raised when Gemini cannot generate a usable answer."""
+    """Raised when the AI provider cannot generate a usable answer."""
 
 
 @dataclass(frozen=True)
@@ -89,7 +88,7 @@ class Evidence:
 
 @dataclass(frozen=True)
 class CandidateAnswer:
-    """A generated response and the source evidence provided to Gemini."""
+    """A generated response and the source evidence provided to the model."""
 
     answer: str
     evidence: tuple[Evidence, ...]
@@ -161,7 +160,7 @@ def evidence_excerpt(question: str, text: str, max_chars: int = 300) -> str:
 
 
 def _is_retryable(error: APIError) -> bool:
-    """Identify temporary Gemini failures that are worth retrying."""
+    """Identify temporary provider failures that are worth retrying."""
     return isinstance(error, APIConnectionError) or getattr(
         error,
         "status_code",
@@ -169,64 +168,57 @@ def _is_retryable(error: APIError) -> bool:
     ) in RETRYABLE_STATUS_CODES
 
 
-def _get_gemini_client() -> tuple[OpenAI, str]:
-    """Load local configuration and create the OpenAI-compatible client."""
+def _get_ai_client() -> tuple[OpenAI, str]:
+    """Load local configuration and create the Groq-compatible client."""
     load_dotenv(PROJECT_ROOT / ".env")
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or api_key == "your_gemini_api_key_here":
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key or api_key == "your_groq_api_key_here":
         raise AIConfigurationError(
-            "Gemini API key is missing. Set GEMINI_API_KEY in the project .env file."
+            "Groq API key is missing. Set GROQ_API_KEY in the project .env file."
         )
 
-    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
     model = model.strip()
     if not model:
-        raise AIConfigurationError("GEMINI_MODEL must not be empty.")
+        raise AIConfigurationError("GROQ_MODEL must not be empty.")
 
     return (
         OpenAI(
             api_key=api_key,
-            base_url=GEMINI_BASE_URL,
-            timeout=GEMINI_REQUEST_TIMEOUT_SECONDS,
+            base_url=GROQ_BASE_URL,
+            timeout=AI_REQUEST_TIMEOUT_SECONDS,
             max_retries=0,
         ),
         model,
     )
 
 
-def _request_gemini_response(
+def _request_ai_response(
     system_instructions: str,
     user_message: str,
     max_tokens: int,
     on_retry: Callable[[int], None] | None = None,
 ) -> str:
-    """Request a Gemini response with bounded model fallback and retries."""
-    client, model = _get_gemini_client()
-    model_chain = list(dict.fromkeys((model, *GEMINI_FALLBACK_MODELS)))
-    attempt_models = model_chain + [model_chain[-1]] * (
-        MAX_GEMINI_RETRIES + 1 - len(model_chain)
-    )
+    """Request a Groq response with bounded retries."""
+    client, model = _get_ai_client()
+    prompt = f"{system_instructions}\n\n{user_message}"
     completion = None
-    for attempt, attempt_model in enumerate(attempt_models):
+    for attempt in range(MAX_AI_RETRIES + 1):
         try:
             completion = client.chat.completions.create(
-                model=attempt_model,
-                messages=[
-                    {"role": "system", "content": system_instructions},
-                    {"role": "user", "content": user_message},
-                ],
-                temperature=0.2,
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
                 max_tokens=max_tokens,
-                timeout=GEMINI_REQUEST_TIMEOUT_SECONDS,
+                timeout=AI_REQUEST_TIMEOUT_SECONDS,
             )
             break
         except APIError as error:
-            if _is_retryable(error) and attempt < MAX_GEMINI_RETRIES:
+            if _is_retryable(error) and attempt < MAX_AI_RETRIES:
                 LOGGER.warning(
-                    "Gemini request failed (model=%s, attempt=%s/%s): %s",
-                    attempt_model,
+                    "Groq request failed (model=%s, attempt=%s/%s): %s",
+                    model,
                     attempt + 1,
-                    MAX_GEMINI_RETRIES,
+                    MAX_AI_RETRIES,
                     error,
                 )
                 if on_retry is not None:
@@ -235,25 +227,28 @@ def _request_gemini_response(
                 continue
 
             LOGGER.error(
-                "Gemini request failed (model=%s, attempt=%s/%s, type=%s, "
+                "Groq request failed (model=%s, attempt=%s/%s, type=%s, "
                 "status=%s): %s",
-                attempt_model,
+                model,
                 attempt + 1,
-                len(attempt_models),
+                MAX_AI_RETRIES + 1,
                 type(error).__name__,
                 getattr(error, "status_code", "unavailable"),
                 error,
             )
             raise AIServiceError(
-                "Gemini is temporarily unavailable. Please try again later."
+                "Groq is temporarily unavailable. Please try again later."
             ) from error
 
-    if completion is None or not completion.choices:
-        raise AIServiceError("Gemini returned an empty response.")
+    if completion is None:
+        raise AIServiceError("Groq returned an empty response.")
+
+    if not completion.choices:
+        raise AIServiceError("Groq returned an empty response.")
 
     message_content = completion.choices[0].message.content
     if not isinstance(message_content, str) or not message_content.strip():
-        raise AIServiceError("Gemini returned an empty response.")
+        raise AIServiceError("Groq returned an empty response.")
     return message_content.strip()
 
 
@@ -266,7 +261,7 @@ def answer_question(
 ) -> CandidateAnswer:
     """Answer a recruiter question from candidate-scoped retrieved evidence.
 
-    The Gemini request is skipped when retrieval returned no evidence. Chunks
+    The provider request is skipped when retrieval returned no evidence. Chunks
     belonging to another candidate are rejected before any API call is made.
     """
     question = question.strip()
@@ -333,7 +328,7 @@ def answer_question(
         f"{json.dumps(context, ensure_ascii=False)}"
     )
 
-    answer = _request_gemini_response(
+    answer = _request_ai_response(
         SYSTEM_INSTRUCTIONS,
         user_message,
         max_tokens=120,
@@ -412,7 +407,7 @@ def generate_evaluation_sections(
             "to provide an evidence-based evaluation."
         )
 
-    return _request_gemini_response(
+    return _request_ai_response(
         REPORT_SYSTEM_INSTRUCTIONS,
         user_message,
         max_tokens=1200,

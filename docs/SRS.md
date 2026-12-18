@@ -5,7 +5,7 @@
 **Project Name:** Project ECHO  
 **Prepared By:** Team ECHO  
 **Workshop Duration:** 6 Days  
-**Technology Stack:** Python, Streamlit, SQLite, FastAPI, Gemini API, RAG
+**Technology Stack:** Python, Streamlit, SQLite, FastAPI, Groq API, RAG
 
 ---
 
@@ -53,7 +53,7 @@ The system provides:
 | Digital Twin | AI representation of a candidate |
 | API | Application Programming Interface |
 | SQLite | Lightweight relational database |
-| Gemini | Google's AI model |
+| Groq | AI API provider |
 | Chunk | Small piece of document text |
 
 ---
@@ -64,7 +64,7 @@ The system provides:
 - Streamlit
 - SQLite
 - FastAPI
-- Google Gemini API
+- Groq API
 - Git & GitHub
 
 ---
@@ -117,8 +117,8 @@ Can:
 ## 2.4 Assumptions
 
 - Only sample/public candidate data is used.
-- Internet connection is available for Gemini API.
-- Gemini API key is stored in `.env`.
+- Internet connection is available for the Groq API.
+- Groq API key is stored in `.env`.
 - Users upload readable PDF or text documents.
 
 ---
@@ -231,7 +231,7 @@ The system shall show user-friendly error messages.
 
 ## 5.1 AI Model
 
-The system shall use Google Gemini through an OpenAI-compatible client.
+The system shall use Groq through the OpenAI Python SDK.
 
 ---
 
@@ -273,7 +273,7 @@ Question
    ↓
 Retrieve Relevant Chunks
    ↓
-Send Context to Gemini
+Send Context to Groq
    ↓
 Generate Answer
    ↓
@@ -393,7 +393,7 @@ B --> C[Backend Logic]
 
 C --> D[SQLite Database]
 C --> E[RAG Retriever]
-C --> F[Gemini API]
+C --> F[Groq API]
 
 F --> G[AI Response]
 
@@ -797,7 +797,7 @@ Correct answer with evidence.
 
 ### Day 2
 
-- Set up Gemini
+- Set up Groq
 
 ### Day 3
 
@@ -869,7 +869,7 @@ Correct answer with evidence.
 
 | Risk | Mitigation |
 |--------|-----------|
-| Gemini API failure | Show error message |
+| Groq API failure | Show error message |
 | Poor retrieval results | Improve chunking |
 | Invalid uploads | Validate files |
 | Database issues | Use backups |
@@ -884,7 +884,7 @@ Correct answer with evidence.
 |--------|-------------|
 | AI | Artificial Intelligence |
 | API | Application Programming Interface |
-| Gemini | Google AI model |
+| Groq | AI API provider |
 | SQLite | Lightweight database |
 | RAG | Retrieval Augmented Generation |
 | Chunk | Small text segment from a document |

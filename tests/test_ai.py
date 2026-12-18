@@ -1,4 +1,4 @@
-"""Tests for context-grounded Gemini answer generation."""
+"""Tests for context-grounded Groq answer generation."""
 
 import os
 import unittest
@@ -12,6 +12,7 @@ from ai import (
     AIConfigurationError,
     AIServiceError,
     UNAVAILABLE_ANSWER,
+    _get_ai_client,
     answer_question,
     evidence_excerpt,
     generate_evaluation_sections,
@@ -19,7 +20,7 @@ from ai import (
 from rag import RetrievedChunk
 
 
-class GeminiAnswerTests(unittest.TestCase):
+class GroqAnswerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.chunks = [
             RetrievedChunk(
@@ -32,10 +33,41 @@ class GeminiAnswerTests(unittest.TestCase):
             )
         ]
 
+    def _client(self, response=None, side_effect=None):
+        create = Mock(
+            return_value=response,
+            side_effect=side_effect,
+        )
+        return (
+            SimpleNamespace(
+                chat=SimpleNamespace(
+                    completions=SimpleNamespace(create=create)
+                )
+            ),
+            create,
+        )
+
+    def _completion(self, content: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content=content)
+                )
+            ]
+        )
+
+    def _api_error(self, code: int, message: str) -> APIStatusError:
+        request = httpx.Request("POST", "https://api.groq.com/openai/v1")
+        return APIStatusError(
+            message,
+            response=httpx.Response(code, request=request),
+            body=None,
+        )
+
     def test_returns_exact_fallback_without_calling_api_when_context_is_empty(
         self,
     ) -> None:
-        with patch("ai._get_gemini_client") as get_client:
+        with patch("ai._get_ai_client") as get_client:
             response = answer_question(7, "What projects?", [])
 
         self.assertEqual(response.answer, UNAVAILABLE_ANSWER)
@@ -46,35 +78,32 @@ class GeminiAnswerTests(unittest.TestCase):
         response = answer_question(7, "What certificates does this candidate have?", [])
         self.assertEqual(response.answer, "- Not available in provided data")
 
-    def test_sends_question_and_sources_to_gemini(self) -> None:
-        message = SimpleNamespace(
-            content="The candidate built a Python search application [1]."
-        )
-        completion = SimpleNamespace(
-            choices=[SimpleNamespace(message=message)]
-        )
-        client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(create=Mock(return_value=completion))
-            )
+    def test_sends_question_and_sources_to_groq(self) -> None:
+        client, create = self._client(
+            self._completion("The candidate built a Python search application [1].")
         )
 
-        with patch("ai._get_gemini_client", return_value=(client, "test-model")):
+        with patch("ai._get_ai_client", return_value=(client, "test-model")):
             response = answer_question(
                 7,
                 "What Python project did the candidate build?",
                 self.chunks,
             )
 
-        request = client.chat.completions.create.call_args.kwargs
+        request = create.call_args.kwargs
         self.assertEqual(request["model"], "test-model")
-        self.assertEqual(request["messages"][0]["role"], "system")
+        self.assertEqual(request["max_tokens"], 120)
+        self.assertEqual(request["messages"][0]["role"], "user")
+        self.assertIn(
+            "Always answer in short bullet points",
+            request["messages"][0]["content"],
+        )
         self.assertIn(
             "What Python project did the candidate build?",
-            request["messages"][1]["content"],
+            request["messages"][0]["content"],
         )
-        self.assertIn("resume.pdf", request["messages"][1]["content"])
-        self.assertIn("[1]", request["messages"][1]["content"])
+        self.assertIn("resume.pdf", request["messages"][0]["content"])
+        self.assertIn("[1]", request["messages"][0]["content"])
         self.assertEqual(
             response.answer,
             "The candidate built a Python search application [1].",
@@ -105,22 +134,11 @@ class GeminiAnswerTests(unittest.TestCase):
                 score=0.4,
             ),
         ]
-        completion = SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(
-                        content="Completed the SmartDesk project [1]."
-                    )
-                )
-            ]
-        )
-        client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(create=Mock(return_value=completion))
-            )
+        client, _ = self._client(
+            self._completion("Completed the SmartDesk project [1].")
         )
 
-        with patch("ai._get_gemini_client", return_value=(client, "test-model")):
+        with patch("ai._get_ai_client", return_value=(client, "test-model")):
             response = answer_question(
                 7,
                 "What projects has the candidate completed?",
@@ -149,25 +167,15 @@ class GeminiAnswerTests(unittest.TestCase):
         self.assertEqual(excerpt, "MD Zakiya Banu has Juniper Certificate.")
 
     def test_top_three_skills_answer_is_rendered_as_three_bullets(self) -> None:
-        message = SimpleNamespace(
-            content=(
+        client, create = self._client(
+            self._completion(
                 "- **Skill:** Python [1]\n"
                 "- **Skill:** SQL [1]\n"
                 "- **Skill:** FastAPI [1]"
             )
         )
-        completion = SimpleNamespace(
-            choices=[SimpleNamespace(message=message)]
-        )
-        client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(
-                    create=Mock(return_value=completion)
-                )
-            )
-        )
 
-        with patch("ai._get_gemini_client", return_value=(client, "test-model")):
+        with patch("ai._get_ai_client", return_value=(client, "test-model")):
             response = answer_question(
                 7,
                 "What are the candidate's top 3 skills?",
@@ -180,7 +188,7 @@ class GeminiAnswerTests(unittest.TestCase):
         ]
         self.assertEqual(len(bullets), 3)
         self.assertIn("Always answer in short bullet points", (
-            client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+            create.call_args.kwargs["messages"][0]["content"]
         ))
 
     def test_rejects_context_from_another_candidate(self) -> None:
@@ -193,7 +201,7 @@ class GeminiAnswerTests(unittest.TestCase):
             score=0.5,
         )
 
-        with patch("ai._get_gemini_client") as get_client:
+        with patch("ai._get_ai_client") as get_client:
             with self.assertRaises(ValueError):
                 answer_question(7, "What skills?", [wrong_candidate_chunk])
 
@@ -202,58 +210,65 @@ class GeminiAnswerTests(unittest.TestCase):
     def test_raises_clear_error_when_api_key_is_missing(self) -> None:
         with (
             patch("ai.load_dotenv"),
-            patch.dict(os.environ, {"GEMINI_API_KEY": ""}),
+            patch.dict(os.environ, {"GROQ_API_KEY": ""}),
         ):
             with self.assertRaises(AIConfigurationError):
                 answer_question(7, "What projects?", self.chunks)
 
-    def test_reports_gemini_api_errors(self) -> None:
-        client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(
-                    create=Mock(
-                        side_effect=APIError(
-                            "request failed",
-                            request=httpx.Request(
-                                "POST",
-                                "https://generativelanguage.googleapis.com/",
-                            ),
-                            body=None,
-                        )
-                    )
-                )
-            )
+    def test_creates_groq_client_with_configured_model(self) -> None:
+        with (
+            patch("ai.load_dotenv"),
+            patch.dict(
+                os.environ,
+                {
+                    "GROQ_API_KEY": "test-key",
+                    "GROQ_MODEL": "test-model",
+                },
+            ),
+            patch("ai.OpenAI") as create_client,
+        ):
+            client, model = _get_ai_client()
+
+        self.assertIs(client, create_client.return_value)
+        self.assertEqual(model, "test-model")
+        self.assertEqual(create_client.call_args.kwargs["api_key"], "test-key")
+        self.assertEqual(
+            create_client.call_args.kwargs["base_url"],
+            "https://api.groq.com/openai/v1",
+        )
+        self.assertEqual(create_client.call_args.kwargs["max_retries"], 0)
+
+    def test_uses_groq_default_model_when_not_configured(self) -> None:
+        with (
+            patch("ai.load_dotenv"),
+            patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}, clear=True),
+            patch("ai.OpenAI"),
+        ):
+            _, model = _get_ai_client()
+
+        self.assertEqual(model, "llama-3.3-70b-versatile")
+
+    def test_reports_groq_api_errors(self) -> None:
+        client, _ = self._client(
+            side_effect=self._api_error(400, "request failed")
         )
 
-        with patch("ai._get_gemini_client", return_value=(client, "test-model")):
+        with patch("ai._get_ai_client", return_value=(client, "test-model")):
             with self.assertRaises(AIServiceError):
                 answer_question(7, "What projects?", self.chunks)
 
-    def test_retries_timeout_and_reports_retry_status(self) -> None:
-        message = SimpleNamespace(content="Built a Python search app [1].")
-        completion = SimpleNamespace(
-            choices=[SimpleNamespace(message=message)]
-        )
-        create = Mock(
+    def test_retries_gateway_timeout_and_reports_retry_status(self) -> None:
+        completion = self._completion("Built a Python search app [1].")
+        client, create = self._client(
             side_effect=[
-                APITimeoutError(
-                    request=httpx.Request(
-                        "POST",
-                        "https://generativelanguage.googleapis.com/",
-                    )
-                ),
+                self._api_error(504, "gateway timeout"),
                 completion,
             ]
-        )
-        client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(create=create)
-            )
         )
         on_retry = Mock()
 
         with (
-            patch("ai._get_gemini_client", return_value=(client, "test-model")),
+            patch("ai._get_ai_client", return_value=(client, "test-model")),
             patch("ai.time.sleep"),
         ):
             response = answer_question(
@@ -267,30 +282,18 @@ class GeminiAnswerTests(unittest.TestCase):
         self.assertEqual(create.call_count, 2)
         on_retry.assert_called_once_with(1)
 
-    def test_retries_gemini_503_response(self) -> None:
-        message = SimpleNamespace(content="Built a Python search app [1].")
-        completion = SimpleNamespace(
-            choices=[SimpleNamespace(message=message)]
-        )
-        request = httpx.Request(
-            "POST",
-            "https://generativelanguage.googleapis.com/",
-        )
-        busy_error = APIStatusError(
-            "service unavailable",
-            response=httpx.Response(503, request=request),
-            body=None,
-        )
-        create = Mock(side_effect=[busy_error, completion])
-        client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(create=create)
-            )
+    def test_retries_groq_503_response(self) -> None:
+        completion = self._completion("Built a Python search app [1].")
+        client, create = self._client(
+            side_effect=[
+                self._api_error(503, "service unavailable"),
+                completion,
+            ]
         )
         on_retry = Mock()
 
         with (
-            patch("ai._get_gemini_client", return_value=(client, "test-model")),
+            patch("ai._get_ai_client", return_value=(client, "test-model")),
             patch("ai.time.sleep"),
         ):
             response = answer_question(
@@ -308,35 +311,26 @@ class GeminiAnswerTests(unittest.TestCase):
                 call.kwargs["model"]
                 for call in create.call_args_list
             ],
-            ["test-model", "gemini-3.5-flash-lite"],
+            ["test-model", "test-model"],
         )
         self.assertEqual(
-            create.call_args_list[0].kwargs["timeout"],
-            6.0,
+            create.call_args_list[0].kwargs["max_tokens"],
+            120,
         )
 
     def test_retries_three_times_then_returns_a_friendly_error(self) -> None:
-        timeout = APITimeoutError(
-            request=httpx.Request(
-                "POST",
-                "https://generativelanguage.googleapis.com/",
-            )
-        )
-        create = Mock(side_effect=timeout)
-        client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(create=create)
-            )
+        client, create = self._client(
+            side_effect=self._api_error(503, "service unavailable")
         )
         on_retry = Mock()
 
         with (
-            patch("ai._get_gemini_client", return_value=(client, "test-model")),
+            patch("ai._get_ai_client", return_value=(client, "test-model")),
             patch("ai.time.sleep"),
         ):
             with self.assertRaisesRegex(
                 AIServiceError,
-                "Gemini is temporarily unavailable",
+                "Groq is temporarily unavailable",
             ):
                 answer_question(
                     7,
@@ -351,23 +345,16 @@ class GeminiAnswerTests(unittest.TestCase):
             [call.kwargs["model"] for call in create.call_args_list],
             [
                 "test-model",
-                "gemini-3.5-flash-lite",
-                "gemini-3.5-flash-lite",
-                "gemini-3.5-flash-lite",
+                "test-model",
+                "test-model",
+                "test-model",
             ],
         )
 
     def test_reports_empty_model_responses(self) -> None:
-        completion = SimpleNamespace(choices=[])
-        client = SimpleNamespace(
-            chat=SimpleNamespace(
-                completions=SimpleNamespace(
-                    create=Mock(return_value=completion)
-                )
-            )
-        )
+        client, _ = self._client(SimpleNamespace(choices=[]))
 
-        with patch("ai._get_gemini_client", return_value=(client, "test-model")):
+        with patch("ai._get_ai_client", return_value=(client, "test-model")):
             with self.assertRaises(AIServiceError):
                 answer_question(7, "What projects?", self.chunks)
 
@@ -379,7 +366,7 @@ class GeminiAnswerTests(unittest.TestCase):
             "goals": "Build data products",
         }
         with patch(
-            "ai._request_gemini_response",
+            "ai._request_ai_response",
             return_value="2. Technical Skills\nPython, SQL [Profile]",
         ) as request:
             sections = generate_evaluation_sections(profile, self.chunks)
