@@ -308,7 +308,7 @@ class GeminiAnswerTests(unittest.TestCase):
                 call.kwargs["model"]
                 for call in create.call_args_list
             ],
-            ["test-model", "gemini-2.0-flash"],
+            ["test-model", "gemini-3.5-flash-lite"],
         )
         self.assertEqual(
             create.call_args_list[0].kwargs["timeout"],
@@ -351,9 +351,9 @@ class GeminiAnswerTests(unittest.TestCase):
             [call.kwargs["model"] for call in create.call_args_list],
             [
                 "test-model",
-                "gemini-2.0-flash",
-                "gemini-2.0-flash",
-                "gemini-2.0-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.5-flash-lite",
+                "gemini-3.5-flash-lite",
             ],
         )
 

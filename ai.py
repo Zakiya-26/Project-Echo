@@ -22,7 +22,7 @@ UNAVAILABLE_ANSWER = (
 )
 MAX_GEMINI_RETRIES = 3
 RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
-GEMINI_FALLBACK_MODELS = ("gemini-2.0-flash",)
+GEMINI_FALLBACK_MODELS = ("gemini-3.5-flash-lite",)
 GEMINI_REQUEST_TIMEOUT_SECONDS = 6.0
 LOGGER = logging.getLogger(__name__)
 
@@ -178,7 +178,8 @@ def _get_gemini_client() -> tuple[OpenAI, str]:
             "Gemini API key is missing. Set GEMINI_API_KEY in the project .env file."
         )
 
-    model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    model = model.strip()
     if not model:
         raise AIConfigurationError("GEMINI_MODEL must not be empty.")
 
