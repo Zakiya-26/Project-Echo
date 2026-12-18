@@ -177,7 +177,7 @@ def _get_ai_client() -> tuple[OpenAI, str]:
             "Groq API key is missing. Set GROQ_API_KEY in the project .env file."
         )
 
-    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
     model = model.strip()
     if not model:
         raise AIConfigurationError("GROQ_MODEL must not be empty.")
