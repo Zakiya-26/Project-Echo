@@ -17,16 +17,12 @@ from rag import RetrievedChunk
 
 PROJECT_ROOT = Path(__file__).parent
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 UNAVAILABLE_ANSWER = (
     "- Not available in provided data"
 )
 MAX_GEMINI_RETRIES = 3
 RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
-GEMINI_FALLBACK_MODELS = (
-    "gemini-flash-lite-latest",
-    "gemini-2.0-flash",
-)
+GEMINI_FALLBACK_MODELS = ("gemini-2.0-flash",)
 GEMINI_REQUEST_TIMEOUT_SECONDS = 6.0
 LOGGER = logging.getLogger(__name__)
 
@@ -182,7 +178,7 @@ def _get_gemini_client() -> tuple[OpenAI, str]:
             "Gemini API key is missing. Set GEMINI_API_KEY in the project .env file."
         )
 
-    model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip()
     if not model:
         raise AIConfigurationError("GEMINI_MODEL must not be empty.")
 

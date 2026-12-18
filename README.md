@@ -216,7 +216,7 @@ Create a `.env` file in the project root:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-flash-latest
+GEMINI_MODEL=gemini-2.0-flash
 ```
 
 Replace the placeholder with a valid Gemini API key. `GEMINI_MODEL` is
