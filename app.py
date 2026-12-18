@@ -1520,7 +1520,7 @@ def show_recruiter_chat(candidates: list[dict]) -> None:
     retry_notice = st.empty()
 
     def show_retry_message(_attempt: int) -> None:
-        retry_notice.info("Gemini is busy, trying again...")
+        retry_notice.info("Groq is busy, trying again...")
 
     try:
         with st.chat_message("assistant"):
@@ -1556,7 +1556,7 @@ def show_recruiter_chat(candidates: list[dict]) -> None:
     except ai.AIConfigurationError:
         st.error("AI chat isn't ready yet. Please contact your administrator.")
     except ai.AIServiceError:
-        st.error("Gemini is temporarily unavailable. Please try again later.")
+        st.error("Groq is temporarily unavailable. Please try again later.")
     except db.DatabaseError:
         st.error("I couldn't access this candidate's information. Please try again.")
     except ValueError:
