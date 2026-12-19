@@ -177,7 +177,7 @@ def _get_ai_client() -> tuple[OpenAI, str]:
             "Groq API key is missing. Set GROQ_API_KEY in the project .env file."
         )
 
-    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
     model = model.strip()
     if not model:
         raise AIConfigurationError("GROQ_MODEL must not be empty.")
@@ -196,20 +196,26 @@ def _get_ai_client() -> tuple[OpenAI, str]:
 def _request_ai_response(
     system_instructions: str,
     user_message: str,
-    max_tokens: int,
+    max_completion_tokens: int,
     on_retry: Callable[[int], None] | None = None,
 ) -> str:
     """Request a Groq response with bounded retries."""
     client, model = _get_ai_client()
     prompt = f"{system_instructions}\n\n{user_message}"
+    completion_options = {
+        "max_completion_tokens": max_completion_tokens,
+        "timeout": AI_REQUEST_TIMEOUT_SECONDS,
+    }
+    if model.startswith("openai/gpt-oss-"):
+        completion_options["reasoning_effort"] = "low"
+
     completion = None
     for attempt in range(MAX_AI_RETRIES + 1):
         try:
             completion = client.chat.completions.create(
                 model=model,
                 messages=[{"role": "user", "content": prompt}],
-                max_tokens=max_tokens,
-                timeout=AI_REQUEST_TIMEOUT_SECONDS,
+                **completion_options,
             )
             break
         except APIError as error:
@@ -241,13 +247,21 @@ def _request_ai_response(
             ) from error
 
     if completion is None:
+        LOGGER.error("Groq returned no completion (model=%s)", model)
         raise AIServiceError("Groq returned an empty response.")
 
     if not completion.choices:
+        LOGGER.error("Groq returned no choices (model=%s)", model)
         raise AIServiceError("Groq returned an empty response.")
 
-    message_content = completion.choices[0].message.content
+    choice = completion.choices[0]
+    message_content = choice.message.content
     if not isinstance(message_content, str) or not message_content.strip():
+        LOGGER.error(
+            "Groq returned empty message content (model=%s, finish_reason=%s)",
+            model,
+            choice.finish_reason,
+        )
         raise AIServiceError("Groq returned an empty response.")
     return message_content.strip()
 
@@ -331,7 +345,7 @@ def answer_question(
     answer = _request_ai_response(
         SYSTEM_INSTRUCTIONS,
         user_message,
-        max_tokens=120,
+        max_completion_tokens=512,
         on_retry=on_retry,
     )
     unavailable_answer = _unavailable_answer_for(question)
@@ -410,5 +424,5 @@ def generate_evaluation_sections(
     return _request_ai_response(
         REPORT_SYSTEM_INSTRUCTIONS,
         user_message,
-        max_tokens=1200,
+        max_completion_tokens=1200,
     )

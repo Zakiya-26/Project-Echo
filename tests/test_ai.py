@@ -92,7 +92,7 @@ class GroqAnswerTests(unittest.TestCase):
 
         request = create.call_args.kwargs
         self.assertEqual(request["model"], "test-model")
-        self.assertEqual(request["max_tokens"], 120)
+        self.assertEqual(request["max_completion_tokens"], 512)
         self.assertEqual(request["messages"][0]["role"], "user")
         self.assertIn(
             "Always answer in short bullet points",
@@ -314,8 +314,24 @@ class GroqAnswerTests(unittest.TestCase):
             ["test-model", "test-model"],
         )
         self.assertEqual(
-            create.call_args_list[0].kwargs["max_tokens"],
-            120,
+            create.call_args_list[0].kwargs["max_completion_tokens"],
+            512,
+        )
+
+    def test_uses_low_reasoning_for_gpt_oss(self) -> None:
+        client, create = self._client(
+            self._completion("Built a Python search application [1].")
+        )
+
+        with patch(
+            "ai._get_ai_client",
+            return_value=(client, "openai/gpt-oss-20b"),
+        ):
+            answer_question(7, "What projects?", self.chunks)
+
+        self.assertEqual(
+            create.call_args.kwargs["reasoning_effort"],
+            "low",
         )
 
     def test_retries_three_times_then_returns_a_friendly_error(self) -> None:
@@ -355,8 +371,29 @@ class GroqAnswerTests(unittest.TestCase):
         client, _ = self._client(SimpleNamespace(choices=[]))
 
         with patch("ai._get_ai_client", return_value=(client, "test-model")):
-            with self.assertRaises(AIServiceError):
-                answer_question(7, "What projects?", self.chunks)
+            with self.assertLogs("ai", level="ERROR") as captured:
+                with self.assertRaises(AIServiceError):
+                    answer_question(7, "What projects?", self.chunks)
+
+        self.assertIn("Groq returned no choices", captured.output[0])
+
+    def test_logs_empty_message_content_and_finish_reason(self) -> None:
+        completion = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content=""),
+                    finish_reason="length",
+                )
+            ]
+        )
+        client, _ = self._client(completion)
+
+        with patch("ai._get_ai_client", return_value=(client, "test-model")):
+            with self.assertLogs("ai", level="ERROR") as captured:
+                with self.assertRaises(AIServiceError):
+                    answer_question(7, "What projects?", self.chunks)
+
+        self.assertIn("finish_reason=length", captured.output[0])
 
     def test_builds_report_prompt_from_profile_and_candidate_evidence(self) -> None:
         profile = {
